@@ -1,5 +1,17 @@
 # 🤖 dapaoAPI - ComfyUI 多功能 API 节点集合
 
+## GPT Image OVI（2026-11-30）
+
+在 GPT-image-2、2.5、2.6 全能图像节点中，按版本选择名称带 `-ovi` 的模型，使用现有 `default` 分组的妙笔密钥。每次生成一张普通图片，选 1K、1:1 或模型默认。连接一张 IMAGE 进入参考图编辑。五个选项覆盖 GPT Image 2、2.5 Flare / Sunburst、2.6 Flare / Sunburst。
+
+需要矢量文件时，使用「GPT Image 2.6 OVI SVG 文生图」，选择 Flare 或 Sunburst，直接输入文字。节点返回 SVG 源码和文件路径，同时保存至 ComfyUI 输出目录的 `dapao_ovi` 子目录。图片用量与 SVG 代码用量按妙笔实际 Token 计费。
+
+已用隔离响应逐款验证普通图片生成、编辑、两款 SVG 的原件保存和原节点回归。妙笔公网付费验收见网关项目 `docs/GPT_IMAGE_OVI_2026-11-30.md`。
+
+2026-11-17 H3低价节点本地修正：固定15秒，旧短时长执行前拒绝，按15秒显示实时费用并提示画幅限制；旧任务恢复不重收。26项Python及价格UI回归通过，未启动完整ComfyUI、未发布/打包/推送。[修复与验证](docs/H3_FIXED_DURATION_2026-11-17.md)。
+
+2026-11-15 Seedream 5.5 本地新增：公共图片服务及主力维护分类的全能图像节点，支持1K/2K、十种比例、0–6参考图。两笔真实节点生成/保存/原单恢复及账单核对通过；未启动完整ComfyUI、未发布或打包。本次图片付费验收仅针对Seedream，旧GPT图片仍为离线回归。[参数和使用交接](docs/SEEDREAM55_2026-11-15.md)。
+
 2026-11-15 更新：新增 Muse / Gemini Omni 视频节点与 GPT Image 2.6 图像节点，复核保留已有 GPT Image 2.5。均复用现有上传、队列、错误处理与结果输出。使用方式、模型参数、真实测试及未验证范围见 [本轮接入交接](docs/MEDIA_MODELS_2026-11-15.md)。源码按用户要求提交到Git；未打包，图片按用户要求只做离线验证。
 
 <div align="center">

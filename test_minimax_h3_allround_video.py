@@ -17,7 +17,7 @@ pkg=types.ModuleType('h3_test');pkg.__path__=[str(Path(__file__).parent)];sys.mo
 m=importlib.import_module('h3_test.minimax_h3_allround_video_node')
 Node=m.DapaoMinimaxH3AllroundVideoNode
 
-def args(**kw):return {'🔑 API密钥':'offline-test','📝 提示词':'镜头推进',**kw}
+def args(**kw):return {'🔑 API密钥':'offline-test','📝 提示词':'镜头推进','⏱️ 时长(秒)':15,**kw}
 
 class H3Tests(unittest.TestCase):
     def setUp(self):
@@ -44,8 +44,15 @@ class H3Tests(unittest.TestCase):
             out=asyncio.run(Node().generate(**args()))
             self.assertEqual(len(out),4);self.assertEqual(out[1],'video_x');poll.assert_called_once_with('video_x')
             self.assertEqual(post.call_args.kwargs['endpoint'],'/v1/videos')
-            self.assertEqual(post.call_args.kwargs['payload'],dict(model=m.MODEL,prompt='镜头推进',duration=4,resolution='720p',aspect_ratio='16:9',generate_audio=True))
+            self.assertEqual(post.call_args.kwargs['payload'],dict(model=m.MODEL,prompt='镜头推进',duration=15,resolution='720p',aspect_ratio='16:9',generate_audio=True))
             self.assertTrue(post.call_args.kwargs['reuse_succeeded']);self.assertEqual(post.call_count,1)
+    def test_old_durations_stop_before_upload_or_submit(self):
+        for duration in (None, 4, 5, 10, '15', True):
+            with self.subTest(duration=duration), patch.object(m,'ensure_asset_references') as upload, patch.object(m.H3Client,'submit') as submit:
+                with self.assertRaisesRegex(RuntimeError,'固定按15秒'):
+                    asyncio.run(Node().generate(**args(**{'⏱️ 时长(秒)':duration})))
+                upload.assert_not_called()
+                submit.assert_not_called()
     def test_preflight_limits(self):
         for kw in [{'⏱️ 时长(秒)':2},{'⏱️ 时长(秒)':4.5},{'🧩 分辨率':'2K'}, {'🎵 参考音频1':{}},{'🖼️ 参考图1':torch.zeros(10,8,8,3)}, {'🎞️ 参考视频4':object()},
                    {'🖼️ 参考图1':torch.zeros(9,8,8,3),**{f'🎞️ 参考视频{i}':object() for i in range(1,4)},'🎵 参考音频1':{}}]:
@@ -59,7 +66,7 @@ class H3Tests(unittest.TestCase):
         im=Image.open(io.BytesIO(blobs[0][0][0]));self.assertEqual(max(im.size),2048);self.assertEqual(im.format,'PNG')
     def test_resume_never_uploads_or_submits(self):
         with patch.object(m.H3Client,'queue',return_value={'id':'video_old'}) as queue,patch.object(m.H3Client,'poll',return_value={}),patch.object(m.H3Client,'download',return_value=(m.LocalH3Video('old.mp4',100,100),'old.mp4')):
-            out=asyncio.run(Node().generate(**args(**{'🆔 继续任务ID':'job_old'})))
+            out=asyncio.run(Node().generate(**args(**{'🆔 继续任务ID':'job_old','⏱️ 时长(秒)':5})))
             queue.assert_called_once_with('job_old');self.assertEqual(out[1],'video_old')
     def test_parallel_tasks_overlap(self):
         barrier=threading.Barrier(2,timeout=4)

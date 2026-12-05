@@ -14,7 +14,8 @@ MODEL_LABEL = "Flare（普通丨低价丨全分辨率）"
 SUNBURST_LABEL = "Sunburst（高精丨低价丨全分辨率）"
 FLARE_NATIVE = "Flare（普通丨原生丨全分辨率）"
 SUNBURST_NATIVE = "Sunburst（高精丨原生丨全分辨率）"
-MODEL_OPTIONS = [MODEL_LABEL, SUNBURST_LABEL, FLARE_NATIVE, SUNBURST_NATIVE]
+OVI_MODELS = ("gpt-image-2.5-flare-ovi", "gpt-image-2.5-sunburst-ovi")
+MODEL_OPTIONS = [MODEL_LABEL, SUNBURST_LABEL, FLARE_NATIVE, SUNBURST_NATIVE, *OVI_MODELS]
 QUALITY_API_VALUES = {
     "low(低质量)": "low",
     "medium(中质量)": "medium",
@@ -52,7 +53,7 @@ class DapaoGPTImage25AllroundNode(DapaoGPTImage2AllroundNode):
     DEFAULT_MODEL = MODEL_LABEL
     MODEL_ALIASES = {"gpt-image-2.5-flare": FLARE_NATIVE, "gpt-image-2.5-sunburst": SUNBURST_NATIVE}
     MODEL_ID_BY_LABEL = {MODEL_LABEL: "gpt-image-2.5-flare", SUNBURST_LABEL: "gpt-image-2.5-sunburst",
-                         FLARE_NATIVE: "gpt-image-2.5-flare", SUNBURST_NATIVE: "gpt-image-2.5-sunburst"}
+                         FLARE_NATIVE: "gpt-image-2.5-flare", SUNBURST_NATIVE: "gpt-image-2.5-sunburst", **{model: model for model in OVI_MODELS}}
     QUALITY_API_VALUES = QUALITY_API_VALUES
     DEFAULT_QUALITY = "medium(中质量)"
     TASK_LABEL = "GPT-image-2.5"
@@ -64,7 +65,7 @@ class DapaoGPTImage25AllroundNode(DapaoGPTImage2AllroundNode):
 
     def _resolve_request_model(self, model_label, resolution_label):
         model_id = self.MODEL_ID_BY_LABEL[model_label]
-        return model_id if model_label in (MODEL_LABEL, SUNBURST_LABEL) or resolution_label == "1K" else f"{model_id}-{resolution_label.lower()}"
+        return model_id if model_id.endswith("-ovi") or model_label in (MODEL_LABEL, SUNBURST_LABEL) or resolution_label == "1K" else f"{model_id}-{resolution_label.lower()}"
 
     def _create_client(self, api_key, timeout, max_poll_seconds):
         return DapaoImage25RelayClient(api_key, timeout, max_poll_seconds)

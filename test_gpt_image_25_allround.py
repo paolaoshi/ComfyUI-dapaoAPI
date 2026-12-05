@@ -114,7 +114,7 @@ class Image25Tests(unittest.TestCase):
         cases = [(base.DapaoGPTImage2AllroundNode(), base.MODEL_LABEL, 'image-2-1k', False),
                  (base.DapaoGPTImage2AllroundNode(), base.NATIVE_MODEL_LABEL, 'image-2', True)]
         cases += [(Node(), label, route, label in (module.FLARE_NATIVE, module.SUNBURST_NATIVE))
-                  for label, route in Node.MODEL_ID_BY_LABEL.items()]
+                  for label, route in Node.MODEL_ID_BY_LABEL.items() if label not in module.OVI_MODELS]
         for node, label, route, native in cases:
             for res in ['1K', '2K', '4K']:
                 expected = (base.MODEL_BY_RESOLUTION[res] if route == 'image-2' else

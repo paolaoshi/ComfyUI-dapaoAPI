@@ -29,6 +29,44 @@ class Tests(unittest.TestCase):
     def run_node(self,**kwargs):
         return asyncio.run(module.DapaoGPTImage26AllroundNode().generate(**{'🔑 API密钥':'offline','📝 提示词':'test',**kwargs}))
 
+    def test_ovi_public_nodes_generate_and_edit_on_the_selected_id(self):
+        v25 = importlib.import_module(pkg.__name__+'.gpt_image_25_allround_node')
+        for node, ids in [(base.DapaoGPTImage2AllroundNode(), ['gpt-image-2-ovi']),
+                          (v25.DapaoGPTImage25AllroundNode(), v25.OVI_MODELS),
+                          (module.DapaoGPTImage26AllroundNode(), module.OVI_MODELS)]:
+            for model in ids:
+                kwargs = {'🔑 API密钥':'fixture','📝 提示词':'draw','🤖 模型':model}
+                self.assertIn(model, node.INPUT_TYPES()['required']['🤖 模型'][0])
+                with patch.object(base,'submit_json_task',return_value=self.response) as submit:
+                    images, _, _ = asyncio.run(node.generate(**kwargs))
+                    self.assertEqual(images.shape[1:3], (16,16))
+                    self.assertEqual(submit.call_args.kwargs['payload']['model'], model)
+                with patch.object(base.DapaoImage2RelayClient,'_request_json',return_value=self.response) as edit:
+                    asyncio.run(node.generate(**kwargs, **{'🖼️ 图像1':images}))
+                    self.assertEqual(edit.call_args.args, ('POST','/v1/images/edits'))
+                    self.assertEqual(edit.call_args.kwargs['data']['model'], model)
+                    self.assertEqual(edit.call_args.kwargs['files']['image'][2], 'image/png')
+                    with self.assertRaises(RuntimeError):
+                        asyncio.run(node.generate(**kwargs, **{'🖼️ 图像1':images,'🖼️ 图像2':images}))
+                    self.assertEqual(edit.call_count, 1)
+
+    def test_both_ovi_svg_models_preserve_the_original_file(self):
+        import tempfile
+        svg_module = importlib.import_module(pkg.__name__+'.ovi_svg_node')
+        svg = '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><path d="M0 0L5 5"/></svg>'
+        reply = {'data':[{'b64_json':base64.b64encode(svg.encode()).decode()}]}
+        with tempfile.TemporaryDirectory() as directory, patch.dict(sys.modules, {
+                'folder_paths':types.SimpleNamespace(get_output_directory=lambda:directory)}):
+            for model in module.OVI_MODELS:
+                with patch.object(base,'submit_json_task',return_value=reply) as submit:
+                    code, path = asyncio.run(svg_module.DapaoOviSvgNode().generate(**{
+                        '🤖 模型':model,'尺寸':'1024x640','画质':'low','📝 提示词':'circle','🔑 API密钥':'fixture'}))
+                    self.assertEqual(code, svg)
+                    self.assertEqual(Path(path).read_bytes(), svg.encode())
+                    payload = submit.call_args.kwargs['payload']
+                    self.assertEqual((payload['model'],payload['output_format'],payload['svg']),
+                                     (model,'svg',{'model':'gpt-4.1-mini'}))
+
     def test_routes_and_static_output_keep_model_stable_for_all_resolutions(self):
         for model in ('gpt-image-2.6-flare','gpt-image-2.6-sunburst'):
             for resolution in ('1K','2K','4K'):

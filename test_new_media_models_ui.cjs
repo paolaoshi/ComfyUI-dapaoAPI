@@ -17,3 +17,10 @@ for(const [type,model] of [['DapaoGPTImage25AllroundNode','gpt-image-2.5-flare']
  if(type.includes('26'))assert(n.widgets.find(w=>w.name==='🤖 模型').tooltip.includes('最多3张'));
 }
 console.log('PASS Muse/Omni reference visibility, billing labels, saved widget compatibility and GPT 2.5/2.6 registration UI');
+const seedream=node('DapaoSeedream55ImageNode','seedream-5.5',2);
+seedream.widgets.push({name:'🔁 最大轮询秒数',value:1200});
+image.nodeCreated(seedream);
+assert(seedream.widgets.find(w=>w.name==='🤖 模型').tooltip.includes('0.20'));
+assert.equal(seedream.widgets.find(w=>w.name==='🔁 最大轮询秒数').hidden,false);
+assert.equal(seedream.widgets.filter(w=>w.name==='👉点此注册API密钥👈').length,1);
+console.log('PASS Seedream 5.5 registration, pricing tooltip and persistent polling controls');

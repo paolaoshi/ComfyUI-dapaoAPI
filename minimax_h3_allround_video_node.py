@@ -200,8 +200,8 @@ class DapaoMinimaxH3AllroundVideoNode:
             "🤖 模型": ([MODEL],),
             "📝 提示词": ("STRING", {"default": "镜头缓慢推进，主体动作自然，画面稳定，无字幕", "multiline": True}),
             "🧩 分辨率": (["720P", "1080P"], {"default": "720P"}),
-            "📐 视频比例": (["16:9", "9:16"], {"default": "16:9"}),
-            "⏱️ 时长(秒)": ("INT", {"default": 4, "min": 3, "max": 15}),
+            "📐 视频比例": (["16:9", "9:16"], {"default": "16:9", "tooltip": "期望比例；上游可能沿用参考素材画幅，不能保证横竖屏。"}),
+            "⏱️ 时长(秒)": ("INT", {"default": 15, "min": 15, "max": 15, "tooltip": "低价H3固定生成约15秒并按15秒计费；旧短时长请求拒绝，不静默加收。"}),
             "🔊 生成音频": ("BOOLEAN", {"default": True}),
             "🎲 随机种": ("INT", {"default": 0, "min": 0, "max": 0xFFFFFFFFFFFFFFFF,
                 "control_after_generate": "fixed", "tooltip": "仅用于缓存和任务恢复，不发送给H3。生成新视频请改变此值；恢复任务优先填写继续任务ID。"}),
@@ -268,11 +268,11 @@ class DapaoMinimaxH3AllroundVideoNode:
                 prompt = str(kwargs.get("📝 提示词", "")).strip()
                 resolution = kwargs.get("🧩 分辨率", "720P")
                 ratio = kwargs.get("📐 视频比例", "16:9")
-                duration = kwargs.get("⏱️ 时长(秒)", 4)
+                duration = kwargs.get("⏱️ 时长(秒)")
                 if kwargs.get("🤖 模型", MODEL) != MODEL or resolution not in ["720P", "1080P"] or ratio not in ["16:9", "9:16"]:
                     raise ValueError("模型、分辨率或比例不受支持；H3妙笔暂不开放2K。")
-                if not prompt or type(duration) is not int or not 3 <= duration <= 15:
-                    raise ValueError("提示词不能为空，生成时长必须是3–15秒的整数。")
+                if not prompt or type(duration) is not int or duration != 15:
+                    raise ValueError("提示词不能为空；低价H3固定按15秒生成和计费。旧短时长或未明确时长的请求已拒绝，未上传或提交。请选择15秒并确认报价。")
                 stage = "预处理素材"
                 blobs, counts = self.media(kwargs)
                 stage = "上传并复用素材"
@@ -298,7 +298,7 @@ class DapaoMinimaxH3AllroundVideoNode:
             video, path = client.download(task, result)
             info = (f"✅ H3视频已保存\n模型：{MODEL}\n队列ID：{client.queue_id}\n视频任务ID：{task}\n"
                     f"素材：{counts[0]}图/{counts[1]}视频/{counts[2]}音频（恢复任务不重新上传）\n"
-                    f"本地文件：{path}\n实际尺寸：{video.width}×{video.height}\n费用以妙笔账单为准，按请求输出时长计费。")
+                    f"本地文件：{path}\n实际尺寸：{video.width}×{video.height}\n新任务固定按15秒计费，实际账单为准；参考素材可能决定画幅，恢复旧任务不补扣。")
             return video, task, info, _extract_video_url(result)
         except Exception as e:
             ids = f"队列ID：{client.queue_id}；视频任务ID：{client.task_id}" if client else ""
@@ -317,8 +317,15 @@ def public_prices():
     with requests.get(BASE + '/api/status', timeout=10) as r:
         r.raise_for_status()
         exchange = float(r.json().get('data', {}).get('usd_exchange_rate') or 0)
-    pattern = r'video_second_price\(lower\(trim\(param\("resolution"\) \?\? "720p"\)\) == "1080p" \? ([\d.]+) / ([\d.]+) : ([\d.]+) / ([\d.]+)\)'
-    match = re.fullmatch(pattern, row.get('billing_expr', ''))
+    # Preserve the existing widget's rates interface; it multiplies by the fixed 15 seconds.
+    condition = r'lower\(trim\(param\("resolution"\) \?\? "720p"\)\) == "1080p" \? ([\d.]+) / ([\d.]+) : ([\d.]+) / ([\d.]+)\)'
+    expression = row.get('billing_expr', '')
+    fixed_prefix = 'video_request_price(video_duration_seconds() in [0.0, 15.0] ? 15.0 : 0.0, '
+    match = re.fullmatch(re.escape(fixed_prefix) + condition, expression)
+    if match:
+        exchange /= 15
+    else:
+        match = re.fullmatch(r'video_second_price\(' + condition, expression)
     if not match or exchange <= 0:
         return {}
     a, b, c, d = map(float, match.groups())

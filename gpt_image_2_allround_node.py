@@ -43,9 +43,10 @@ MAX_REFERENCE_IMAGES = 9
 MODEL_LABEL = "image-2（低价丨全分辨率）"
 NATIVE_MODEL_LABEL = "image-2（原生丨全分辨率）"
 OFFICIAL_STABLE_MODEL_LABEL = "image-2官方稳定全分辨率"
-MODEL_OPTIONS = [MODEL_LABEL, NATIVE_MODEL_LABEL, OFFICIAL_STABLE_MODEL_LABEL]
+MODEL_OPTIONS = [MODEL_LABEL, NATIVE_MODEL_LABEL, OFFICIAL_STABLE_MODEL_LABEL, "gpt-image-2-ovi"]
 MODEL_ID_BY_LABEL = {
     MODEL_LABEL: "image-2-1k",
+    "gpt-image-2-ovi": "gpt-image-2-ovi",
     OFFICIAL_STABLE_MODEL_LABEL: "image-2-office",
 }
 MODEL_BY_RESOLUTION = {
@@ -367,6 +368,11 @@ class DapaoImage2RelayClient:
             max_poll_seconds=self.max_poll_seconds,
         )
 
+    def edit_ovi(self, payload, reference_images):
+        # The five OVI routes take one file on the Images edit endpoint.
+        files = {"image": ("reference.png", reference_images[0], "image/png")}
+        return self._request_json("POST", "/v1/images/edits", data=payload, files=files)
+
     def poll(self, task_id, max_seconds, interval, image_task=False):
         started = time.monotonic()
         progress_bar = comfy.utils.ProgressBar(100) if comfy is not None else None
@@ -580,7 +586,17 @@ class DapaoGPTImage2AllroundNode:
                 core_payload["size"] = submitted_size
             elif size != "模型默认":
                 core_payload["size"] = size
-            if async_mode:
+            ovi = model_id.endswith("-ovi")
+            if ovi:
+                if len(reference_images) > 1 or count != 1:
+                    raise ValueError("OVI 每个请求生成一张图，可带一张参考图。")
+                if resolution_label != "1K" or size not in ("模型默认", "1:1"):
+                    raise ValueError("OVI 普通图片请选 1K 和 1:1 或模型默认。")
+                if quality not in ("low", "medium", "high"):
+                    raise ValueError("OVI 图片画质可选 low、medium 或 high。")
+                core_payload.pop("resolution")
+                core_payload.update(size="1024x1024", output_format="png")
+            elif async_mode:
                 core_payload["async"] = True
 
             client = self._create_client(api_key, timeout, max_poll_seconds)
@@ -592,6 +608,8 @@ class DapaoGPTImage2AllroundNode:
             )
             if mode == "文生图":
                 submitted = client.generate(core_payload)
+            elif ovi:
+                submitted = client.edit_ovi(core_payload, reference_images)
             else:
                 # 复用妙笔工坊素材上传及 image_urls 队列协议，由网关适配上游编辑接口。
                 submitted = client.edit(core_payload, reference_images)

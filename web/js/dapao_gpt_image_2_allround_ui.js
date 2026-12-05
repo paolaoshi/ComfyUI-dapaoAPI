@@ -1,7 +1,7 @@
 import { app } from "../../../scripts/app.js";
 import { api } from "../../../scripts/api.js";
 
-const NODE_TYPES = ["DapaoGPTImage2AllroundNode", "DapaoGPTImage25AllroundNode", "DapaoGPTImage26AllroundNode", "DapaoQwenImage3AllroundNode"];
+const NODE_TYPES = ["DapaoOviSvgNode", "DapaoGPTImage2AllroundNode", "DapaoGPTImage25AllroundNode", "DapaoGPTImage26AllroundNode", "DapaoQwenImage3AllroundNode", "DapaoSeedream55ImageNode"];
 const REGISTER_URL = "https://api.dapaoai.com/sign-up?aff=vcOZ";
 const REGISTER_WIDGET_NAME = "👉点此注册API密钥👈";
 const MODEL_MIGRATIONS = {
@@ -105,7 +105,10 @@ function refreshNode(node) {
             ? "选择Flare或Sunburst，再选择1K/2K/4K；最多3张参考图。此节点输出静态图片，价格以妙笔当前模型及账户分组实际结算为准。"
             : "先选择低价或原生渠道，再选择清晰度；两种渠道均支持1K/2K/4K，切换清晰度不会改变所选渠道。旧工作流保留原生路由。费用以妙笔账单为准。";
     }
-    const asyncMode = Boolean(value(node, "⚡ 异步模式", false));
+    if (nodeType(node) !== "DapaoOviSvgNode" && model?.value?.endsWith?.("-ovi")) model.tooltip = "使用妙笔默认分组密钥；普通图选 1K、1:1、每次 1 张，可接 1 张参考图。2.6 矢量图使用 OVI SVG 文生图节点。按实际 Token 结算。";
+    const seedream55 = nodeType(node) === "DapaoSeedream55ImageNode";
+    if (seedream55 && model) model.tooltip = "Seedream 5.5：1K/2K、十种比例、最多6张参考图，每次1张。基础价0.20元/张，账户倍率另计。";
+    const asyncMode = seedream55 || Boolean(value(node, "⚡ 异步模式", false));
 
     // 新版本已移除“模式”控件，模式只由实际图像连线自动决定。
     const legacyModeWidget = widget(node, "🔀 模式");

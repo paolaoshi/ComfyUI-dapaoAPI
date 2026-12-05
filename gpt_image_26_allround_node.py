@@ -6,6 +6,7 @@ NODE_NAME = 'DapaoGPTImage26AllroundNode'
 DISPLAY_NAME = '🦁GPT-image-2.6全能图像@炮老师的小课堂'
 FLARE = 'Flare（普通丨低价丨全分辨率）'
 SUNBURST = 'Sunburst（高精丨低价丨全分辨率）'
+OVI_MODELS = ('gpt-image-2.6-flare-ovi', 'gpt-image-2.6-sunburst-ovi')
 
 
 class DapaoImage26RelayClient(DapaoImage2RelayClient):
@@ -18,10 +19,10 @@ class DapaoImage26RelayClient(DapaoImage2RelayClient):
 
 class DapaoGPTImage26AllroundNode(DapaoGPTImage25AllroundNode):
     MAX_REFERENCE_IMAGES = 3
-    MODEL_OPTIONS = [FLARE, SUNBURST]
+    MODEL_OPTIONS = [FLARE, SUNBURST, *OVI_MODELS]
     DEFAULT_MODEL = FLARE
     MODEL_ALIASES = {'gpt-image-2.6-flare': FLARE, 'gpt-image-2.6-sunburst': SUNBURST}
-    MODEL_ID_BY_LABEL = {FLARE: 'gpt-image-2.6-flare', SUNBURST: 'gpt-image-2.6-sunburst'}
+    MODEL_ID_BY_LABEL = {FLARE: 'gpt-image-2.6-flare', SUNBURST: 'gpt-image-2.6-sunburst', **{model: model for model in OVI_MODELS}}
     TASK_LABEL = 'GPT-image-2.6'
     DESCRIPTION = ('GPT Image 2.6 Flare/Sunburst静态文生图、1–3张参考图编辑，1K/2K/4K。'
                    '输入逐张缩至最长边2048，返回标准IMAGE，可接保存图像节点。'
