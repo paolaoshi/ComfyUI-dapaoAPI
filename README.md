@@ -444,3 +444,8 @@ pip install -r requirements.txt
 **Happy Creating with dapaoAPI! 🎨✨**
 
 </div>
+
+
+## HappyWan（2026-12-09）
+
+重新加载节点后搜索 HappyWan 七种视频玩法。节点支持七种玩法、八个上游参数、50张参考图批次及各10路视频和音频。选择“仅报价”可读取妙笔人民币报价；完成后输出视频、原任务ID、用量和 JPEG 尾帧链接。参考视频实测时长之和参与报价。七种玩法通过模拟测试，本轮未从节点发送付费生成。

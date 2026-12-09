@@ -525,13 +525,13 @@ class DapaoSeedanceRelayClient:
             recovery_salt=getattr(self, "recovery_salt", 0), reuse_succeeded=True,
         )
 
-    def poll(self, task_id, max_seconds, interval):
+    def poll(self, task_id, max_seconds, interval, *, endpoint="/v1/video/generations"):
         started = time.monotonic()
         progress_bar = comfy.utils.ProgressBar(100) if comfy is not None else None
         while time.monotonic() - started < max_seconds:
             if comfy is not None:
                 comfy.model_management.throw_exception_if_processing_interrupted()
-            result = self._request_json("GET", f"/v1/video/generations/{task_id}")
+            result = self._request_json("GET", f"{endpoint}/{task_id}")
             status, progress, message = _task_state(result)
             if status == "completed":
                 if progress_bar:
