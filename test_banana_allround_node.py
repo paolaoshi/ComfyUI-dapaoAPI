@@ -39,6 +39,20 @@ def inputs(**overrides):
 
 
 class BananaContracts(unittest.TestCase):
+    def test_banana3_native_tasks(self):
+        for size in ('1K', '2K', '4K'):
+            payload = Node._make_payload('cup', [], '1:1', size, model_label=banana.BANANA_3, background='TRANSPARENT')
+            self.assertEqual(payload['generationConfig']['imageConfig'], {'imageSize':size,'aspectRatio':'1:1','background':'TRANSPARENT'})
+        part = response()['candidates'][0]['content']['parts'][0]
+        mask = io.BytesIO()
+        Image.new('L',(16,12),255).save(mask,format='PNG')
+        mask_part = {'inlineData':{'mimeType':'image/png','data':base64.b64encode(mask.getvalue()).decode()}}
+        masked = Node._make_payload('red', [part,mask_part], '1:1', '1K', model_label=banana.BANANA_3, operation='蒙版编辑')
+        self.assertEqual([x['imageMetadata']['referenceType'] for x in masked['contents'][0]['parts'][:2]], ['BASE_IMAGE','MASK'])
+        scaled = Node._make_payload('', [part], '1:1', '2K', model_label=banana.BANANA_3, operation='放大到2K')
+        self.assertEqual(scaled['generationConfig']['imageConfig'],{'task':'UPSCALE','imageSize':'2K'})
+        self.assertEqual(scaled['contents'][0]['parts'],[part])
+
     def setUp(self):
         self.no_network = patch.object(banana.requests, "get", side_effect=AssertionError("offline test attempted GET"))
         self.no_network.start()

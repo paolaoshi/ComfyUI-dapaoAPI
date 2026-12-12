@@ -46,14 +46,15 @@ BANANA_PRO_OFFICIAL_LABEL = "香蕉pro官方稳定版"
 BANANA_2_OFFICIAL_LABEL = "香蕉2官方稳定版"
 BANANA_21_LABEL = "香蕉Pro 2.1全分辨率"
 BANANA_21_MODEL_ID = "gemini-nano-banana-2.1"
+BANANA_3 = "gemini-nano-banana-3"
 MAX_REFERENCE_IMAGES = 14
 THINKING_LEVELS = {"快速（minimal）": "minimal", "标准（medium）": "medium", "深入（high）": "high"}
 DEFAULT_THINKING = "标准（medium）"
 SEARCH_SCOPES = {"网页与图片": ("webSearch", "imageSearch"), "仅网页": ("webSearch",), "仅图片": ("imageSearch",)}
 OUTPUT_MODES = {"图片与文字": ["TEXT", "IMAGE"], "仅图片": ["IMAGE"]}
-MODEL_OPTIONS = [BANANA_21_LABEL, "bananaPRO", "bannana-2", BANANA_PRO_OFFICIAL_LABEL, BANANA_2_OFFICIAL_LABEL]
+MODEL_OPTIONS = [BANANA_21_LABEL, BANANA_3, "bananaPRO", "bannana-2", BANANA_PRO_OFFICIAL_LABEL, BANANA_2_OFFICIAL_LABEL]
 # dapaoAI default-group pricing checked 2026-10-07; account billing is authoritative.
-PRICE_BY_MODEL = {"bananaPRO": 0.20, "bannana-2": 0.15, BANANA_21_LABEL: 0.18}
+PRICE_BY_MODEL = {BANANA_3: 0.18, "bananaPRO": 0.20, "bannana-2": 0.15, BANANA_21_LABEL: 0.18}
 MODEL_ID_BY_RESOLUTION = {
     BANANA_21_LABEL: {size: BANANA_21_MODEL_ID for size in ("1K", "2K", "4K")},
     BANANA_PRO_OFFICIAL_LABEL: {
@@ -102,6 +103,7 @@ BANANA_2_ASPECT_RATIOS = [
     "8:1",
 ]
 ASPECT_RATIOS_BY_MODEL = {
+    BANANA_3: BANANA_2_ASPECT_RATIOS,
     BANANA_21_LABEL: BANANA_2_ASPECT_RATIOS,
     "bananaPRO": BANANA_PRO_ASPECT_RATIOS,
     "bannana-2": BANANA_2_ASPECT_RATIOS,
@@ -109,6 +111,7 @@ ASPECT_RATIOS_BY_MODEL = {
     BANANA_2_OFFICIAL_LABEL: BANANA_2_ASPECT_RATIOS,
 }
 RESOLUTIONS_BY_MODEL = {
+    BANANA_3: ["1K", "2K", "4K"],
     BANANA_21_LABEL: ["1K", "2K", "4K"],
     "bananaPRO": ["1K", "2K", "4K"],
     "bannana-2": ["1K", "2K", "4K"],
@@ -255,6 +258,10 @@ def _extract_image_items(result):
             inline = part.get("inlineData") or part.get("inline_data")
             if isinstance(inline, dict) and inline.get("data"):
                 add("base64", inline["data"], inline.get("mimeType") or inline.get("mime_type"))
+            file_data = part.get("fileData") or part.get("file_data") or {}
+            uri = file_data.get("fileUri") or file_data.get("file_uri")
+            if isinstance(uri, str) and uri.startswith("https://"):
+                add("url", uri, file_data.get("mimeType") or file_data.get("mime_type"))
             text = part.get("text")
             if isinstance(text, str):
                 for match in _MARKDOWN_DATA_IMAGE_RE.finditer(text):
@@ -287,7 +294,8 @@ def _image_item_to_pil(client, kind, value):
     else:
         content = client.download(value)
     try:
-        return Image.open(io.BytesIO(content)).convert("RGB")
+        with Image.open(io.BytesIO(content)) as image:
+            return image.copy()
     except Exception as error:
         raise RuntimeError(f"中转站返回的数据不是有效图片：{error}") from error
 
@@ -353,6 +361,9 @@ class DapaoBananaAllroundNode:
         optional["💭 返回思考摘要"] = ("BOOLEAN", {"default": False, "tooltip": "请求模型返回可用的思考摘要，在响应信息中查看；关闭不等于关闭模型思考。"})
         optional["📏 输出Token上限"] = ("INT", {"default": 0, "min": 0, "max": 32768, "tooltip": "0使用模型默认；过小可能截断生成，通常保持0即可。"})
         optional["🧾 系统指令"] = ("STRING", {"default": "", "multiline": True, "tooltip": "可选：指定整体风格、文字语言等规则，留空不发送。"})
+        optional["三代视频参考"] = ("VIDEO", {"tooltip":"仅三代生成或编辑支持，10 MiB 以内的 MP4。"})
+        optional["三代操作"] = (["生成或编辑","蒙版编辑","放大到2K","拆层"], {"default":"生成或编辑","tooltip":"蒙版编辑按顺序接入底图、同尺寸黑白蒙版；白色区域将被编辑。放大到2K只需一张图片。"})
+        optional["三代背景"] = (["AUTO","TRANSPARENT","OPAQUE"], {"default":"AUTO"})
         return {
             "required": {
                 "🔑 API密钥": (
@@ -421,7 +432,7 @@ class DapaoBananaAllroundNode:
     def _make_payload(prompt, reference_parts, aspect_ratio, resolution, *,
                       model_label=None, thinking=DEFAULT_THINKING, search=False,
                       search_scope="网页与图片", output_mode="图片与文字",
-                      include_thoughts=False, max_tokens=0, system_instruction=""):
+                      include_thoughts=False, max_tokens=0, system_instruction="", operation="生成或编辑", background="AUTO"):
         parts = list(reference_parts)
         parts.append({"text": prompt})
         image_config = {"imageSize": resolution}
@@ -434,6 +445,28 @@ class DapaoBananaAllroundNode:
                 "imageConfig": image_config,
             },
         }
+        if model_label == BANANA_3:
+            if background not in ("AUTO","TRANSPARENT","OPAQUE"):
+                raise ValueError("三代背景参数无效")
+            image_config["background"] = background
+            if operation == "放大到2K":
+                if len(reference_parts) != 1 or resolution != "2K":
+                    raise ValueError("请接入一张原图，并选择 2K 清晰度")
+                payload["contents"][0]["parts"] = list(reference_parts)
+                payload["generationConfig"]["imageConfig"] = {"task":"UPSCALE","imageSize":"2K"}
+            elif operation == "蒙版编辑":
+                if len(reference_parts) != 2 or resolution == "4K":
+                    raise ValueError("蒙版编辑需要底图和同尺寸二值 PNG 蒙版，请选择 1K 或 2K")
+                encoded = [part["inlineData"]["data"] for part in reference_parts]
+                with Image.open(io.BytesIO(base64.b64decode(encoded[0]))) as base, Image.open(io.BytesIO(base64.b64decode(encoded[1]))) as mask:
+                    if mask.format != "PNG" or base.size != mask.size or not set(mask.convert("L").getdata()).issubset({0,255}):
+                        raise ValueError("蒙版必须是和底图相同尺寸的黑白二值 PNG")
+                for idx, role in enumerate(("BASE_IMAGE","MASK")):
+                    parts[idx] = {**parts[idx], "imageMetadata":{"referenceType":role}}
+            elif operation == "拆层":
+                parts[-1] = {"text":prompt+"；请拆分成三个同尺寸全画布图层，分别返回背景与透明前景。"}
+            elif operation != "生成或编辑":
+                raise ValueError("三代操作无效")
         if model_label == BANANA_21_LABEL:
             if thinking not in THINKING_LEVELS:
                 raise ValueError(f"{BANANA_21_LABEL}不支持思考等级：{thinking}")
@@ -498,7 +531,7 @@ class DapaoBananaAllroundNode:
                 raise ValueError("请填写 dapaoAI API 密钥。")
             if model_label not in MODEL_OPTIONS:
                 raise ValueError(f"不支持的映射模型：{model_label}")
-            if not prompt:
+            if not prompt and not (model_label == BANANA_3 and kwargs.get("三代操作") == "放大到2K"):
                 raise ValueError("提示词不能为空。")
             supported_aspect_ratios = ASPECT_RATIOS_BY_MODEL[model_label]
             supported_resolutions = RESOLUTIONS_BY_MODEL[model_label]
@@ -513,14 +546,24 @@ class DapaoBananaAllroundNode:
             if unit_price is None:
                 raise ValueError(f"模型 {model_label} 的价格尚未配置。")
             reference_parts = self._collect_reference_parts(kwargs)
-            mode = "图生图" if reference_parts else "文生图"
+            video = kwargs.get("三代视频参考")
+            if model_label == BANANA_3 and video is not None:
+                if kwargs.get("三代操作","生成或编辑") != "生成或编辑":
+                    raise ValueError("视频参考仅支持生成或编辑")
+                from .seedance20_allround_video_node import _video_to_bytes
+                data = _video_to_bytes(video)
+                if not data or data[4:8] != b"ftyp" or len(data)>10*1024*1024:
+                    raise ValueError("视频参考需要 10 MiB 以内的 MP4")
+                reference_parts.append({"inlineData":{"mimeType":"video/mp4","data":base64.b64encode(data).decode()}})
+            mode = "视频参考" if model_label == BANANA_3 and video is not None else ("图生图" if reference_parts else "文生图")
             payload = self._make_payload(prompt, reference_parts, aspect_ratio, resolution,
                                          model_label=model_label, thinking=thinking, search=search,
                                          search_scope=kwargs.get("🧭 搜索范围", "网页与图片"),
                                          output_mode=kwargs.get("🖼️ 输出内容", "图片与文字"),
                                          include_thoughts=bool(kwargs.get("💭 返回思考摘要", False)),
                                          max_tokens=kwargs.get("📏 输出Token上限", 0),
-                                         system_instruction=kwargs.get("🧾 系统指令", ""))
+                                         system_instruction=kwargs.get("🧾 系统指令", ""),
+                                         operation=kwargs.get("三代操作","生成或编辑"), background=kwargs.get("三代背景","AUTO"))
             client = DapaoBananaRelayClient(api_key, timeout)
 
             _log_info(
@@ -551,7 +594,10 @@ class DapaoBananaAllroundNode:
                     image = image.resize(target_size, Image.Resampling.LANCZOS)
                     resized_count += 1
                 normalized_images.append(image)
-            tensors = [_pil_to_tensor(image) for image in normalized_images]
+            if model_label == BANANA_3 and any("A" in im.getbands() for im in normalized_images):
+                tensors = [torch.from_numpy(np.asarray(im.convert("RGBA"), dtype=np.float32) / 255.0).unsqueeze(0) for im in normalized_images]
+            else:
+                tensors = [_pil_to_tensor(image) for image in normalized_images]
             images = tensors[0] if len(tensors) == 1 else torch.cat(tensors, dim=0)
             urls = [value for kind, value, _ in image_items if kind == "url"]
             elapsed = time.time() - started

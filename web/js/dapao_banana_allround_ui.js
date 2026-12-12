@@ -2,6 +2,7 @@ import { app } from "../../../scripts/app.js";
 import { api } from "../../../scripts/api.js";
 
 const NODE_TYPE = "DapaoBananaAllroundNode";
+const BANANA_3 = "gemini-nano-banana-3";
 const BANANA_21 = "香蕉Pro 2.1全分辨率";
 const ASPECT_RATIOS = {
     "bananaPRO": ["模型默认", "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"],
@@ -17,6 +18,8 @@ const RESOLUTIONS = {
 };
 ASPECT_RATIOS[BANANA_21] = [...ASPECT_RATIOS["香蕉2官方稳定版"]];
 RESOLUTIONS[BANANA_21] = ["1K", "2K", "4K"];
+ASPECT_RATIOS[BANANA_3] = ASPECT_RATIOS[BANANA_21];
+RESOLUTIONS[BANANA_3] = ["1K", "2K", "4K"];
 const REGISTER_URL = "https://api.dapaoai.com/sign-up?aff=vcOZ";
 const REGISTER_WIDGET_NAME = "👉点此注册API密钥👈";
 
@@ -124,7 +127,13 @@ function refreshNode(node) {
         const input = node.inputs?.find((item) => item.name === name);
         if (input) input.hidden = hidden;
     }
-    if (modelWidget) modelWidget.tooltip = model === BANANA_21
+    for (const name of ["三代操作", "三代背景", "三代视频参考"]) {
+        const target = widget(node, name);
+        if (target) target.hidden = model !== BANANA_3;
+        const input = node.inputs?.find((item) => item.name === name);
+        if (input) input.hidden = model !== BANANA_3;
+    }
+    if (modelWidget) modelWidget.tooltip = model === BANANA_3 ? "Nano Banana 3 · 1K/2K/4K 均为 ¥0.18/次" : model === BANANA_21
         ? "gemini-nano-banana-2.1 · 1K/2K/4K 默认分组约¥0.18/次，以实际账单为准"
         : "选择妙笔中转支持的香蕉模型";
     setComboValues(widget(node, "📐 图片尺寸/比例"), ASPECT_RATIOS[model] || ASPECT_RATIOS.bananaPRO, "模型默认");
