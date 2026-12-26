@@ -555,6 +555,7 @@ class DapaoSeedance20AllroundVideoNode:
     MAX_VIDEO_REFERENCES = MAX_VIDEO_REFERENCES
     MAX_AUDIO_REFERENCES = MAX_AUDIO_REFERENCES
     DURATION_OPTIONS = DURATION_OPTIONS
+    MAX_VIDEO_SECONDS = 15
     VERSION_LABEL = "Seedance2.0"
     HAS_FACE_MODE = False
     INCLUDE_BILLING_SECONDS = True
@@ -702,12 +703,17 @@ class DapaoSeedance20AllroundVideoNode:
             raise ValueError(f"未知界面模型：{model_id}")
         return model_id
 
+    @classmethod
+    def allowed_resolutions(cls, model_id):
+        return ["720P"] if model_id == "seedance-2.0" else RESOLUTION_OPTIONS
+
     @staticmethod
     def _expected_dimensions(resolution_label, aspect_ratio):
         """Return the expected encoded dimensions for downstream VIDEO nodes."""
         sizes = {
             "480P": [(864, 496), (496, 864), (752, 560), (560, 752), (640, 640), (992, 432)],
             "720P": [(1280, 720), (720, 1280), (1112, 834), (834, 1112), (960, 960), (1470, 630)],
+            "4K": [(3840, 2160), (2160, 3840), (3326, 2494), (2494, 3326), (2880, 2880), (4398, 1886)],
             "1080P": [(1920, 1080), (1080, 1920), (1664, 1248), (1248, 1664), (1440, 1440), (2206, 946)],
         }
         index = ASPECT_RATIO_OPTIONS.index(aspect_ratio) if aspect_ratio != "adaptive" else 0
@@ -747,7 +753,7 @@ class DapaoSeedance20AllroundVideoNode:
                 raise ValueError(f"不支持的生成模式：{mode}")
             if not prompt:
                 raise ValueError("提示词不能为空。")
-            allowed_resolutions = ["720P"] if model_id == "seedance-2.0" else RESOLUTION_OPTIONS
+            allowed_resolutions = self.allowed_resolutions(model_id)
             if resolution_label not in allowed_resolutions:
                 raise ValueError(f"{model_id}支持的分辨率：{'/'.join(allowed_resolutions)}。")
             request_model = self._select_request_model(model_id)
@@ -760,7 +766,12 @@ class DapaoSeedance20AllroundVideoNode:
             from .seedance_relay_media import prepare_inputs
             stage = "media_prepare"
             mode, media = prepare_inputs(self, kwargs, mode, overrides)
+            is_26 = model_id in {"doubao-seedance-2-6", "doubao-seedance-2-6-flash"}
+            if is_26 and any(role == "first_frame" for _, _, role in media):
+                aspect_ratio = "adaptive"
             metadata = {"resolution": resolution_label.lower(), "ratio": aspect_ratio}
+            if is_26 and any(role in {"reference_video", "reference_image"} for _, _, role in media):
+                metadata["omni_reference_task_type"] = "reference"
             if model_id != "seedance-2.0":
                 metadata["generate_audio"] = bool(kwargs.get("🔊 生成音频", True))
             if model_id == "doubao-seedance-2-5":

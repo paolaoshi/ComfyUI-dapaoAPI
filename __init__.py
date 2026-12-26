@@ -135,12 +135,18 @@ from .seedream55_image_node import (
     NODE_DISPLAY_NAME_MAPPINGS as SEEDREAM55_DISPLAY_MAPPINGS,
 )
 
+from .seedance26_allround_video_node import (
+    NODE_CLASS_MAPPINGS as SEEDANCE26_ALLROUND_VIDEO_MAPPINGS,
+    NODE_DISPLAY_NAME_MAPPINGS as SEEDANCE26_ALLROUND_VIDEO_DISPLAY_MAPPINGS,
+)
 from .seedance25_allround_video_node import (
     NODE_CLASS_MAPPINGS as SEEDANCE25_ALLROUND_VIDEO_MAPPINGS,
     NODE_DISPLAY_NAME_MAPPINGS as SEEDANCE25_ALLROUND_VIDEO_DISPLAY_MAPPINGS,
 )
 
-from .happywan_video_node import DapaoHappyWanVideo
+from .benefit_video_node import BENEFIT_NODES
+from .direct_media_nodes import DIRECT_MEDIA_NODES
+from .happywan_video_node import DapaoHappyWanVideo, DapaoHappyWanPrimeVideo, DapaoHappyWanMiaobiVideo
 from .wan30_official_allround_video_node import (
     NODE_CLASS_MAPPINGS as WAN30_OFFICIAL_MAPPINGS,
     NODE_DISPLAY_NAME_MAPPINGS as WAN30_OFFICIAL_DISPLAY_MAPPINGS,
@@ -270,6 +276,7 @@ NODE_CLASS_MAPPINGS = {
     **GPT_LLM_CHAT_MAPPINGS,
     **SEEDANCE20_ALLROUND_VIDEO_MAPPINGS,
     **SEEDANCE25_ALLROUND_VIDEO_MAPPINGS,
+    **SEEDANCE26_ALLROUND_VIDEO_MAPPINGS,
     **SEEDANCE25_GLOBAL_SP_MAPPINGS,
     **MUSE_VIDEO_MAPPINGS,
     **GEMINI_OMNI_VIDEO_MAPPINGS,
@@ -278,7 +285,11 @@ NODE_CLASS_MAPPINGS = {
     **SEEDREAM55_MAPPINGS,
     **WAN30_ALLROUND_VIDEO_MAPPINGS,
     **MINIMAX_H3_MAPPINGS,
+    **BENEFIT_NODES,
+    **DIRECT_MEDIA_NODES,
     "DapaoHappyWanVideo": DapaoHappyWanVideo,
+    "DapaoHappyWanPrimeVideo": DapaoHappyWanPrimeVideo,
+    "DapaoHappyWanMiaobiVideo": DapaoHappyWanMiaobiVideo,
     **WAN30_OFFICIAL_MAPPINGS,
     **H3_VIDEO_PROMPT_MAPPINGS,
     **H3_PROMPT_BOX_MAPPINGS,
@@ -318,6 +329,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     **GPT_LLM_CHAT_DISPLAY_MAPPINGS,
     **SEEDANCE20_ALLROUND_VIDEO_DISPLAY_MAPPINGS,
     **SEEDANCE25_ALLROUND_VIDEO_DISPLAY_MAPPINGS,
+    **SEEDANCE26_ALLROUND_VIDEO_DISPLAY_MAPPINGS,
     **SEEDANCE25_GLOBAL_SP_DISPLAY_MAPPINGS,
     **MUSE_VIDEO_DISPLAY_MAPPINGS,
     **GEMINI_OMNI_VIDEO_DISPLAY_MAPPINGS,
@@ -326,7 +338,11 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     **SEEDREAM55_DISPLAY_MAPPINGS,
     **WAN30_ALLROUND_VIDEO_DISPLAY_MAPPINGS,
     **MINIMAX_H3_DISPLAY_MAPPINGS,
-    "DapaoHappyWanVideo": "HappyWan 七种视频玩法",
+    **{key: f"🐠{cls.LABEL} 全能视频@炮老师的小课堂" for key, cls in BENEFIT_NODES.items()},
+    **{key: cls.DISPLAY_NAME for key, cls in DIRECT_MEDIA_NODES.items()},
+    "DapaoHappyWanVideo": "Happywan标准版",
+    "DapaoHappyWanPrimeVideo": "Happywan Prime优速版",
+    "DapaoHappyWanMiaobiVideo": "Happywan低价版",
     **WAN30_OFFICIAL_DISPLAY_MAPPINGS,
     **H3_VIDEO_PROMPT_DISPLAY_MAPPINGS,
     **H3_PROMPT_BOX_DISPLAY_MAPPINGS,

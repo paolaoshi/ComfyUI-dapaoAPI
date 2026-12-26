@@ -84,7 +84,7 @@ class Wan30Tests(unittest.TestCase):
         inputs = Node.INPUT_TYPES()
         self.assertEqual(node_module.DISPLAY_NAME, "🦭万相3.0全能视频@炮老师的小课堂")
         self.assertEqual(Node.CATEGORY, "🤖dapaoAPI/🍬大炮AI主力维护🍬")
-        self.assertEqual(inputs["required"]["🤖 模型"][0], ["wan3.0", "wan3.0-fast", "wan3.0-video"])
+        self.assertEqual(inputs["required"]["🤖 模型"][0], ["wan3.0"])
         self.assertEqual(inputs["required"]["🧩 分辨率"][0], ["720P", "1080P"])
         self.assertEqual(inputs["required"]["📐 视频比例"][0], ["自适应", "16:9", "9:16", "1:1"])
         self.assertEqual(inputs["required"]["⏱️ 时长(秒)"][0], list(map(str, range(2, 31))))
@@ -130,18 +130,21 @@ class Wan30Tests(unittest.TestCase):
         asyncio.run(Node().generate(**defaults(**{"🎛️ 生成模式": "首尾帧生视频", "🎬 首帧图": image, "🏁 尾帧图": image})))
         self.assertEqual(FakeClient.payloads[-1]["first_frame_image"], "asset://test-0")
         self.assertEqual(FakeClient.payloads[-1]["last_frame_image"], "asset://test-1")
-        with patch.object(node_module, "prepare_audio", return_value=(b"mp3", "a.mp3", "audio/mpeg", 5.0)), \
-             patch.object(node_module, "prepare_video", return_value=(b"mp4", "v.mp4", "video/mp4", 5.0)):
-            asyncio.run(Node().generate(**defaults(**{"🤖 模型": "wan3.0-video", "🎛️ 生成模式": "多模态参考",
-                "🖼️ 参考图1": image, "🎵 参考音频1": {"waveform": object()}, "🎞️ 参考视频1": object()})))
+        with patch.object(node_module, "prepare_audio", return_value=(b"mp3", "a.mp3", "audio/mpeg", 5.0)):
+            asyncio.run(Node().generate(**defaults(**{"🎛️ 生成模式": "多模态参考",
+                "🖼️ 参考图1": image, "🎵 参考音频1": {"waveform": object()}})))
         payload = FakeClient.payloads[-1]
-        self.assertEqual((len(payload["images"]), len(payload["videos"]), len(payload["audios"])), (1, 1, 1))
+        self.assertFalse(payload.get("videos"))
+        self.assertEqual((len(payload["images"]), len(payload["audios"])), (1, 1))
 
         asyncio.run(Node().generate(**defaults(**{"🎛️ 生成模式": "图生视频", "🎬 首帧图": image})))
         self.assertEqual(FakeClient.payloads[-1]["input_reference"], "asset://test-0")
 
     def test_video_capability_and_core_validation_before_submit(self):
         bad = [
+            defaults(**{"🤖 模型": "wan3.0-fast"}),
+            defaults(**{"🤖 模型": "wan3.0-video"}),
+            defaults(**{"🤖 模型": ""}),
             defaults(**{"🤖 模型": "wan3.0", "🎛️ 生成模式": "多模态参考", "🎞️ 参考视频1": object()}),
             defaults(**{"🎛️ 生成模式": "图生视频"}),
             defaults(**{"🎛️ 生成模式": "首尾帧生视频", "🎬 首帧图": Tensor(np.zeros((1, 8, 8, 3), dtype=np.float32))}),

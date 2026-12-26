@@ -25,6 +25,46 @@ class FakeResponse:
 
 
 class DreamBrushRuntimeTests(unittest.TestCase):
+    def test_low_cost_video_lost_receipt_cannot_generate_another_order(self):
+        args = dict(api_key="fixture", endpoint="/v1/videos", payload={"model": "happywan-miaobi"},
+                    timeout=30, reuse_succeeded=True, recovery_salt=1)
+        with mock.patch.object(runtime, "_request_with_retry", side_effect=runtime.requests.Timeout()) as send:
+            with self.assertRaises(runtime.DreamBrushRuntimeError):
+                runtime.submit_json_task(**args)
+            with self.assertRaises(runtime.DreamBrushIndeterminateError):
+                runtime.submit_json_task(**args)
+            send.assert_called_once()
+
+    def test_low_cost_video_duplicate_and_recovery(self):
+        args = dict(api_key="fixture", endpoint="/v1/videos", payload={"model": "happywan-miaobi"},
+                    timeout=30, reuse_succeeded=True, recovery_salt=1)
+        def accept(*unused, **kw):
+            with self.assertRaisesRegex(runtime.DreamBrushRuntimeError, "相同任务"):
+                runtime.submit_json_task(**args)
+            return FakeResponse(200, {"id":"video-1"}, {"X-Oneapi-Request-Id":"request-1"})
+        with mock.patch.object(runtime,"_request_with_retry", side_effect=accept) as send:
+            result = runtime.submit_json_task(**args)
+            self.assertEqual(result["_dapao_queue"]["request_id"], "request-1")
+            runtime._STORE = None
+            self.assertEqual(runtime.submit_json_task(**args),result)
+            send.assert_called_once()
+
+    def test_astra63_text_contract_precedes_upload_and_preserves_usage(self):
+        usage = {"prompt_tokens": 90, "completion_tokens": 3, "total_tokens": 93,
+                 "prompt_tokens_details": {"cached_tokens": 65, "cache_write_tokens_details": {"ttl_30m_tokens": 2, "ttl_12h_tokens": 3}}}
+        args = dict(api_key="fixture", timeout=30, endpoint="/v1/chat/completions")
+        messages = [{"role": "user", "content": "one"}, {"role": "assistant", "content": "two"},
+                    {"role": "user", "content": "three"}]
+        body = dict(model="gpt-6.3-astra", max_tokens=100, messages=messages)
+        with mock.patch.object(runtime, "_request_with_retry", return_value=FakeResponse(payload={"usage": usage})) as send:
+            result = runtime.submit_json_task(**args, payload=body)
+            self.assertEqual(result["usage"], usage)
+            self.assertEqual(send.call_args.kwargs["json"], dict(model=body["model"], messages=messages, max_completion_tokens=100, stream=False))
+            self.assertEqual(send.call_args.kwargs["attempts"], 1)
+            with self.assertRaisesRegex(ValueError, "仅支持文字"):
+                runtime.submit_json_task(**args, payload={**body, "messages": [{"content": [{"type": "image_url"}]}]})
+            send.assert_called_once()
+
     def test_default_gateway_bypasses_system_proxy_without_retrying_post(self):
         with mock.patch.dict(os.environ, {"DAPAO_DREAMBRUSH_USE_SYSTEM_PROXY": ""}), mock.patch.object(runtime.requests, "request", return_value=FakeResponse()) as request:
             runtime._request_with_retry("POST", "https://api.dapaoai.com/v1/chat/completions", attempts=1)
@@ -494,7 +534,7 @@ class DreamBrushRuntimeTests(unittest.TestCase):
         expected = (
             "gpt-6-astra",
             "gemini-3.5-flash-lite",
-            "gemini-3.5-flash",
+            "gpt-6.3-astra",
             "gemini-3.8-flash",
             "gemini-3.7-flash",
             "gemini-3.1-pro-preview",
@@ -504,6 +544,8 @@ class DreamBrushRuntimeTests(unittest.TestCase):
         )
         self.assertEqual({m for m in LLM_MODEL_OPTIONS if m.startswith("deepseek")}, {"deepseek-flash", "deepseek-v4-pro"})
         self.assertEqual(DEFAULT_LLM_MODEL, "gemini-3.7-flash")
+        for retired in ("gemini-3.5-flash", "gpt-5.6-terra"):
+            self.assertNotIn(retired, LLM_MODEL_OPTIONS)
         for model in expected:
             self.assertEqual(LLM_MODEL_OPTIONS.count(model), 1)
 
@@ -528,8 +570,8 @@ class DreamBrushRuntimeTests(unittest.TestCase):
     def test_all_maintained_network_execution_methods_are_coroutines(self):
         root = Path(__file__).resolve().parent
         target_categories = ("🍬大炮AI主力维护🍬", "🍬大炮API常用工具🍬")
-        network_count = 0
-        local_count = 0
+        network_methods = set()
+        local_methods = set()
         for path in root.glob("*.py"):
             tree = ast.parse(path.read_text(encoding="utf-8"))
             constants = {}
@@ -559,11 +601,16 @@ class DreamBrushRuntimeTests(unittest.TestCase):
                 if not category or not any(value in category for value in target_categories):
                     continue
                 if methods.get(function):
-                    network_count += 1
+                    network_methods.add(node.name)
                 else:
-                    local_count += 1
-        self.assertEqual(network_count, 15)
-        self.assertEqual(local_count, 5)
+                    local_methods.add(node.name)
+        # A growing catalogue should not break this test, and adding a new
+        # coroutine must never hide another node regressing to synchronous I/O.
+        self.assertGreaterEqual(len(network_methods), 20)
+        self.assertEqual(local_methods, {
+            "DapaoAPIChatMaterialLibraryNode", "DapaoAPILLMConfigNode",
+            "DapaoAPIChatSettingsNode", "DapaoAPISkillLoaderNode", "DapaoH3PromptBoxNode",
+        })
 
 
 if __name__ == "__main__":

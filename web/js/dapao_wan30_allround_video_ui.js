@@ -1,11 +1,18 @@
 import { app } from "../../../scripts/app.js";
 import { api } from "../../../scripts/api.js";
 
-const NODE_TYPES = ["DapaoWan30AllroundVideoNode", "DapaoWan30OfficialAllroundVideoNode"];
+const LOW_COST = "DapaoHappyWanMiaobiVideo";
+const PRIME = "DapaoHappyWanPrimeVideo";
+const HAPPY_TYPES = [LOW_COST, "DapaoHappyWanVideo", PRIME];
+const BENEFITS = ["DapaoSeedance25BenefitVideo", "DapaoSeedance26BenefitVideo", "DapaoWan4BenefitVideo"];
+const KLING45 = "DapaoKling45VideoNode";
+const MUSE2 = "DapaoMuse2VideoNode";
+const SEED_AUDIO = "DapaoSeedAudio15Node";
+const NODE_TYPES = [KLING45, MUSE2, SEED_AUDIO, ...BENEFITS, ...HAPPY_TYPES, "DapaoWan30AllroundVideoNode", "DapaoWan30OfficialAllroundVideoNode"];
 const REGISTER_URL = "https://api.dapaoai.com/sign-up?aff=vcOZ";
 const REGISTER_NAME = "👉点此注册API密钥👈";
-const VIDEO_MODEL = "wan3.0-video";
-const VIDEO_MODELS = new Set(["wan3.0-video", "wan3.0-video-official", "wan3.0-video-prime-official"]);
+const RETIRED_MODELS = new Set(["wan3.0-fast", "wan3.0-video"]);
+const VIDEO_MODELS = new Set(["wan3.0-video-official", "wan3.0-video-prime-official"]);
 
 function nodeType(node) { return node?.comfyClass || node?.type || ""; }
 function widget(node, name) { return node?.widgets?.find(item => item.name === name) || null; }
@@ -77,9 +84,126 @@ function ensurePriceLabel(node) {
     node.addCustomWidget(label); node.__wan30Price = label;
 }
 
+function refreshHappywan(node) {
+    const label = node.__wan30Price;
+    if (!label) return;
+    if (nodeType(node) !== LOW_COST) {
+        const seconds = String(value(node, "输出秒数"));
+        const prime = nodeType(node) === PRIME;
+        const edition = prime ? "Prime" : "标准版";
+        if (value(node, "玩法") === "视频编辑" && seconds !== "-1") {
+            label.name = "视频编辑请选择 -1（智能时长）和自适应比例";
+        } else if (seconds === "-1") {
+            label.name = "💰 " + edition + " · 智能时长 · 最多预扣 45 秒输出费用";
+        } else {
+            const duration = seconds ? " · 固定 " + seconds + " 秒" : "";
+            label.name = "💰 " + edition + duration + (prime
+                ? " · 输入与输出分别计费 · 4K 仅 MP4"
+                : " · 输入与输出合计计费");
+        }
+        return;
+    }
+    const mode = value(node, "玩法");
+    const form = {
+        mode, seconds: value(node, "输出秒数"), resolution: value(node, "分辨率"),
+        key: value(node, "🔑 API密钥"),
+    };
+    // A delayed response from an older selection cannot replace this quote.
+    clearTimeout(label.timer);
+    const sequence = label.sequence = (label.sequence || 0) + 1;
+    label.name = "💰 正在查询报价…";
+    label.timer = setTimeout(async () => {
+        try {
+            const response = await api.fetchApi("/dapao/happywan-miaobi/quote", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(form),
+            });
+            const price = await response.json();
+            if (sequence !== label.sequence) return;
+            if (!response.ok || !Number.isFinite(price.total) || price.total <= 0) throw Error();
+            label.name = "💰 低价版 · 预计 ¥" + Number(price.total.toFixed(4)) + " · 仅计输出时长";
+        } catch {
+            if (sequence === label.sequence) label.name = "💰 报价暂不可用，请检查 API 密钥";
+        }
+        node.setDirtyCanvas?.(true, true);
+    }, 350);
+}
+
+function refreshQuotedMedia(node) {
+    const label = node.__wan30Price;
+    if (!label) return;
+    const audio = nodeType(node) === SEED_AUDIO;
+    const kling = nodeType(node) === KLING45;
+    const direct = audio || kling || nodeType(node) === MUSE2;
+    const video = !!node.inputs?.some(input => /^(视频\d+|参考视频链接)$/.test(input.name) && input.link != null);
+    const form = audio ? {node: SEED_AUDIO, key: value(node, "🔑 API密钥")} : {
+        node: nodeType(node), seconds: Number(value(node, "输出秒数", 5)),
+        resolution: value(node, "分辨率", kling ? "480P" : "720P"), video,
+        key: value(node, "🔑 API密钥"),
+    };
+    if (kling) {
+        const draft = value(node, "模式") === "样片转正片";
+        const resume = value(node, "操作") === "恢复原任务";
+        if (draft) form.draft = String(value(node, "样片任务ID")).trim();
+        for (const name of ["首帧", "首帧链接", "尾帧", "尾帧链接"]) setInputHidden(node, name, resume || draft);
+        for (const name of ["分辨率", "输出秒数", "比例", "提示词", "水印", "模式", "样片任务ID", "原任务ID"]) {
+            const item = widget(node, name);
+            if (!item) continue;
+            const linked = node.inputs?.some(i => ["首帧", "首帧链接"].includes(i.name) && i.link != null);
+            item.disabled = name === "原任务ID" ? !resume && !item.value : resume ||
+                (name === "样片任务ID" ? !draft && !item.value : (draft && !["模式", "水印"].includes(name)) ||
+                    (name === "比例" && linked));
+        }
+    }
+    clearTimeout(label.timer);
+    const sequence = label.sequence = (label.sequence || 0) + 1;
+    if (direct && value(node, "操作") === "恢复原任务") {
+        label.name = "只查询原任务，请填写任务 ID";
+        return;
+    }
+    label.name = "💰 正在查询报价…";
+    label.timer = setTimeout(async () => {
+        try {
+            const endpoint = direct ? "/dapao/direct-media/quote" : "/dapao/benefit-video/quote";
+            const response = await api.fetchApi(endpoint, {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(form),
+            });
+            const price = await response.json();
+            if (sequence !== label.sequence) return;
+            if (!response.ok || !Number.isFinite(price.total) || price.total <= 0) throw Error();
+            const total = "¥" + Number(price.total.toFixed(3));
+            if (kling) {
+                const mode = form.draft !== undefined ? "样片转 1080P" : form.resolution + " · " + form.seconds + " 秒";
+                label.name = "💰 " + mode + " · 共 ¥" + Number(price.total.toFixed(4));
+            } else if (audio) {
+                const format = value(node, "格式", "mp3");
+                label.name = "💰 " + total + " / 次" + (format === "opus" ? " · Opus 忽略采样率" : " · 按次计费");
+            } else if (direct) {
+                label.name = "💰 " + form.resolution + " · " + form.seconds + " 秒 · 共 " + total + " · 参考不加价";
+            } else {
+                label.name = "💰 " + form.resolution + (video ? " · 有视频参考" : " · 无视频参考") + " · " + total + " / 条";
+            }
+        } catch {
+            if (sequence === label.sequence) label.name = "💰 暂无报价，请检查妙笔密钥或使用仅报价";
+        }
+        node.setDirtyCanvas?.(true, true);
+    }, 350);
+}
+
 function refresh(node) {
     if (!NODE_TYPES.includes(nodeType(node))) return;
     ensureRegisterButton(node); ensurePriceLabel(node);
+    if (BENEFITS.includes(nodeType(node)) || [MUSE2, SEED_AUDIO, KLING45].includes(nodeType(node))) {
+        refreshQuotedMedia(node);
+        node.setDirtyCanvas?.(true, true);
+        return;
+    }
+    if (HAPPY_TYPES.includes(nodeType(node))) {
+        refreshHappywan(node);
+        node.setDirtyCanvas?.(true, true);
+        return;
+    }
     const mode = String(value(node, "🎛️ 生成模式", "文生视频"));
     const model = String(value(node, "🤖 模型", "wan3.0"));
     const imageMode = mode === "图生视频";
@@ -137,7 +261,13 @@ app.registerExtension({
             nodeTypeClass.prototype[name] = function () {
                 const args = Array.from(arguments);
                 if (name === "onConfigure" && args[0]) args[0] = migrateWidgetValues(args[0]);
+                const savedModel = name === "onConfigure" ? args[0]?.widgets_values?.[1] : null;
                 const result = original?.apply(this, args);
+                // Keep a retired selection invalid until the user explicitly picks a replacement.
+                if (nodeData.name === "DapaoWan30AllroundVideoNode" && RETIRED_MODELS.has(savedModel)) {
+                    const model = widget(this, "🤖 模型");
+                    if (model) model.value = savedModel;
+                }
                 this.color = "#141416"; this.bgcolor = "#19191c";
                 setTimeout(() => setup(this), name === "onConfigure" ? 50 : 20); return result;
             };

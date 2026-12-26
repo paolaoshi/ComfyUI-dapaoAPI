@@ -60,14 +60,14 @@ def _image(content):
     return data, "seedance.png", "image/png"
 
 
-def _av(content, kind, keep_audio):
+def _av(content, kind, keep_audio, max_seconds=15):
     with _TRANSCODE, tempfile.TemporaryDirectory(prefix="dapao-seedance-") as folder:
         source = Path(folder) / "input"
         source.write_bytes(content)
         info = _probe(source)
         duration = float(info.get("format", {}).get("duration", 0))
-        if not 2 <= duration <= 15:
-            raise ValueError("参考视频/音频须为2～15秒，请先裁剪；不会自动截断。")
+        if not 2 <= duration <= max_seconds:
+            raise ValueError(f"参考视频/音频须为2～{max_seconds}秒，请先裁剪；不会自动截断。")
         output = Path(folder) / ("output.mp4" if kind == "video" else "output.wav")
         args = ["-v", "error", "-y", "-i", str(source), "-map_metadata", "-1"]
         if kind == "video":
@@ -85,8 +85,8 @@ def _av(content, kind, keep_audio):
             if min(width, height) < 300 or not .4 <= width / height <= 2.5 or not 409600 <= width * height <= 2086876:
                 raise ValueError("视频预处理后的尺寸不满足素材登记要求，请更换尺寸和比例合适的视频。")
         result_duration = float(checked["format"]["duration"])
-        if not 2 <= result_duration <= 15:
-            raise ValueError("转码后的素材时长须为2～15秒。")
+        if not 2 <= result_duration <= max_seconds:
+            raise ValueError(f"转码后的素材时长须为2～{max_seconds}秒。")
         data = output.read_bytes()
         limit = 20 if kind == "video" else 15
         if len(data) > limit * 1024 * 1024:
@@ -130,6 +130,7 @@ def prepare_inputs(node, kwargs, mode, overrides):
     media, image_bytes = [], 0
     for kind, values in raw.items():
         seconds, count = 0, 0
+        max_seconds = getattr(node, "MAX_VIDEO_SECONDS", 15) if kind == "video" else 15
         for value, is_url in values:
             if is_url and value.startswith("asset://"):
                 if not re.fullmatch(r"asset://file-[A-Za-z0-9_-]{1,59}", value):
@@ -144,13 +145,13 @@ def prepare_inputs(node, kwargs, mode, overrides):
                     image_bytes += sum(len(p[0]) for p in parts)
             else:
                 data = _download(value) if is_url else (_video_to_bytes(value) if kind == "video" else _audio_to_wav_bytes(value))
-                part, duration = _av(data, kind, bool(kwargs.get("🎞️ 保留参考视频音轨", False)))
+                part, duration = _av(data, kind, bool(kwargs.get("🎞️ 保留参考视频音轨", False)), max_seconds)
                 seconds += duration
                 parts = [part]
             count += len(parts)
             media.extend((kind, part, "reference_" + kind) for part in parts)
-        if count > (9 if kind == "image" else 3) or seconds > 15:
-            raise ValueError("最多9张图片、3段视频、3段音频；视频和音频各自合计不得超过15秒。")
+        if count > (9 if kind == "image" else 3) or seconds > max_seconds:
+            raise ValueError(f"最多9张图片、3段视频、3段音频。视频合计最多{getattr(node, 'MAX_VIDEO_SECONDS', 15)}秒，音频合计最多15秒。")
     if image_bytes > 30 * 1024 * 1024:
         raise ValueError("参考图片合计超过30MiB，请减少素材。")
     if mode == "首尾帧生视频":

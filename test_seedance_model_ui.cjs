@@ -7,7 +7,7 @@ const context = vm.createContext({
     app: { registerExtension(value) { extension = value; } },
     api: {}, console: { log() {} }, setTimeout() {}, window: {},
 });
-vm.runInContext(source + '\nthis.sync = syncModelControls;', context);
+vm.runInContext(source + '\nthis.sync = syncModelControls; this.estimate26 = seedance26Estimate;', context);
 function node(type, model, resolution) {
     return { comfyClass: type, widgets: [
         { name: '🤖 模型', value: model },
@@ -63,3 +63,19 @@ const spSaved = new SPNode();
 const values = ['key','seedance-2.5-global-sp','自动识别','prompt','4K','30','16:9',42,'randomize',1800,10,120];
 spSaved.configure({ widgets_values: values });
 assert.deepEqual(spSaved.saved, values);
+
+const sd26 = node('DapaoSeedance26AllroundVideoNode', 'doubao-seedance-2-6', '4K');
+context.sync(sd26);
+assert.deepEqual(Array.from(sd26.widgets[1].options.values), ['720P','1080P','4K']);
+assert.equal(sd26.widgets[1].value,'4K');
+sd26.widgets[1].value = '720P';
+assert.match(context.estimate26(sd26), /5 秒.*8\.69/);
+sd26.widgets[1].value = '4K';
+sd26.widgets[0].value = 'doubao-seedance-2-6-flash';
+context.sync(sd26,'🤖 模型');
+assert.deepEqual(Array.from(sd26.widgets[1].options.values), ['720P','1080P']);
+assert.equal(sd26.widgets[1].value,'720P');
+assert.match(context.estimate26(sd26), /3\.48/);
+sd26.inputs = [{name:'🎞️ 参考视频1',link:0}];
+assert.match(context.estimate26(sd26), /19\.38.*含输入时长/);
+console.log('Seedance 2.6 selectors and estimate passed');

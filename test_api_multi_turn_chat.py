@@ -150,7 +150,7 @@ class APIMultiTurnChatTests(unittest.TestCase):
         node = chat_module.DapaoAPILLMConfigNode()
         choices, options = node.INPUT_TYPES()["required"]["🤖 LLM模型"]
         self.assertEqual(options["default"], "gemini-3.7-flash")
-        for model in ("gpt-6.2-astra", "gpt-6.2-sol"):
+        for model in ("gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"):
             with self.subTest(model=model):
                 self.assertEqual(choices.count(model), 1)
                 values = self.kwargs()

@@ -54,7 +54,7 @@ SEARCH_SCOPES = {"网页与图片": ("webSearch", "imageSearch"), "仅网页": (
 OUTPUT_MODES = {"图片与文字": ["TEXT", "IMAGE"], "仅图片": ["IMAGE"]}
 MODEL_OPTIONS = [BANANA_21_LABEL, BANANA_3, "bananaPRO", "bannana-2", BANANA_PRO_OFFICIAL_LABEL, BANANA_2_OFFICIAL_LABEL]
 # dapaoAI default-group pricing checked 2026-10-07; account billing is authoritative.
-PRICE_BY_MODEL = {BANANA_3: 0.18, "bananaPRO": 0.20, "bannana-2": 0.15, BANANA_21_LABEL: 0.18}
+PRICE_BY_MODEL = {BANANA_3: 0.18, "bananaPRO": 0.48, "bannana-2": 0.30, BANANA_21_LABEL: 0.18}
 MODEL_ID_BY_RESOLUTION = {
     BANANA_21_LABEL: {size: BANANA_21_MODEL_ID for size in ("1K", "2K", "4K")},
     BANANA_PRO_OFFICIAL_LABEL: {
@@ -69,8 +69,9 @@ MODEL_ID_BY_RESOLUTION = {
     },
 }
 PRICE_BY_MODEL_RESOLUTION = {
-    BANANA_PRO_OFFICIAL_LABEL: {"1K": 0.60, "2K": 0.60, "4K": 1.00},
-    BANANA_2_OFFICIAL_LABEL: {"1K": 0.30, "2K": 0.30, "4K": 0.60},
+    "bananaPRO": {"1K": 0.48, "2K": 0.48, "4K": 0.525},
+    BANANA_PRO_OFFICIAL_LABEL: {"1K": 1.05, "2K": 1.20, "4K": 1.89},
+    BANANA_2_OFFICIAL_LABEL: {"1K": 0.525, "2K": 0.80, "4K": 1.20},
 }
 BANANA_PRO_ASPECT_RATIOS = [
     "模型默认",
@@ -602,6 +603,7 @@ class DapaoBananaAllroundNode:
             urls = [value for kind, value, _ in image_items if kind == "url"]
             elapsed = time.time() - started
             estimated_price = unit_price * count
+            precision = 3 if round(unit_price, 2) != unit_price else 2
             special_info = (
                 f"🧠 思考等级：{thinking}\n🔎 联网搜索：{'开启（由模型决定是否调用）' if search else '关闭'}\n"
                 if model_label == BANANA_21_LABEL else ""
@@ -619,7 +621,7 @@ class DapaoBananaAllroundNode:
                 f"🖼️ 请求数量：{count} 次，实际返回：{len(tensors)} 张\n"
                 f"📏 尺寸统一：{'已统一到首张图片' if resized_count else '无需处理'}\n"
                 f"⚡ 提交方式：{'并发' if concurrent and count > 1 else '顺序'}\n"
-                f"💰 单价：¥{unit_price:.2f}/次，预计价格：¥{estimated_price:.2f}（以中转站实际账单为准）\n"
+                f"💰 单价：¥{unit_price:.{precision}f}/次，预计价格：¥{estimated_price:.{precision}f}（以中转站实际账单为准）\n"
                 f"⏱️ 耗时：{elapsed:.2f} 秒\n\n"
                 + _readable_response_details(responses)
                 + json.dumps({"responses": _sanitized_result(responses)}, ensure_ascii=False, indent=2)

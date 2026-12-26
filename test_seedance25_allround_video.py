@@ -26,6 +26,7 @@ sys.modules[runtime.__name__] = runtime
 base = importlib.import_module(PACKAGE + ".seedance20_allround_video_node")
 v25 = importlib.import_module(PACKAGE + ".seedance25_allround_video_node")
 media = importlib.import_module(PACKAGE + ".seedance_relay_media")
+v26 = importlib.import_module(PACKAGE + ".seedance26_allround_video_node")
 
 class Tensor:
     def __init__(self, array): self.array = array; self.shape = array.shape
@@ -77,6 +78,30 @@ class Tests(unittest.TestCase):
         self.assertEqual(len(result), 4)
         self.assertEqual(result[1], "task-test")
         return runtime.submit_json_task.call_args.kwargs["payload"]
+
+    def test_seedance26_fixed_duration_and_frame_contract(self):
+        cls = v26.DapaoSeedance26AllroundVideoNode
+        options = cls.INPUT_TYPES()["required"]
+        self.assertTrue(inspect.iscoroutinefunction(cls.generate))
+        self.assertEqual(options["⏱️ 时长(秒)"][1]["default"], "5")
+        self.assertEqual(options["🤖 模型"][0], [v26.MODEL_ID, v26.FLASH_ID])
+        for model, res, extra in [(v26.MODEL_ID, "4K", {}), (v26.FLASH_ID, "1080P", {"⏱️ 时长(秒)": "30"})]:
+            args = self.args(model, **extra, **{"🧩 分辨率": res, "🔊 生成音频": False})
+            result = asyncio.run(cls().generate(**args))
+            self.assertEqual(result[1], "task-test")
+            payload = runtime.submit_json_task.call_args.kwargs["payload"]
+            self.assertEqual(payload["model"], model)
+            self.assertEqual(payload["seconds"], extra.get("⏱️ 时长(秒)", "5"))
+            self.assertEqual(payload["metadata"]["resolution"], res.lower())
+            self.assertFalse(payload["metadata"]["generate_audio"])
+        args = self.args(v26.FLASH_ID, **{"🎛️ 生成模式": "图生视频", "🌐 公网素材URL(JSON)": json.dumps({"images": ["asset://file-test"]})})
+        asyncio.run(cls().generate(**args))
+        self.assertEqual(runtime.submit_json_task.call_args.kwargs["payload"]["metadata"]["ratio"], "adaptive")
+        runtime.submit_json_task.reset_mock()
+        for model, res in [(v26.FLASH_ID, "4K"), (v26.MODEL_ID, "480P")]:
+            with self.assertRaises(Exception):
+                asyncio.run(cls().generate(**self.args(model, **{"🧩 分辨率": res})))
+        runtime.submit_json_task.assert_not_called()
 
     def test_models_and_existing_node_names(self):
         for cls, models in [(base.DapaoSeedance20AllroundVideoNode, ["doubao-seedance-2.0", "seedance-2.0"]), (v25.DapaoSeedance25AllroundVideoNode, ["doubao-seedance-2-5"])]:

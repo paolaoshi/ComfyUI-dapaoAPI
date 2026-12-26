@@ -26,6 +26,12 @@ const NODE_CONFIGS = {
         supportedModels: new Set(["doubao-seedance-2.0", "seedance-2.0"]),
         faceMode: false,
     },
+    DapaoSeedance26AllroundVideoNode: {
+        imageCount: 9, videoCount: 3, audioCount: 3,
+        defaultModel: "doubao-seedance-2-6", supportedModels: new Set(["doubao-seedance-2-6", "doubao-seedance-2-6-flash"]),
+        resolutions: ["720P", "1080P", "4K"], faceMode: false, legacyLayout: false,
+        billingText: seedance26Estimate,
+    },
     DapaoSeedance25AllroundVideoNode: {
         imageCount: 9, videoCount: 3, audioCount: 3,
         defaultModel: "doubao-seedance-2-5", supportedModels: new Set(["doubao-seedance-2-5"]),
@@ -129,7 +135,9 @@ function syncModelControls(node, sourceName = "") {
 
         if (!config.supportedModels.has(modelWidget.value)) modelWidget.value = config.defaultModel;
         const sp = modelWidget.value === "seedance-2.0";
-        const resolutions = config.resolutions || (sp ? ["720P"] : ["720P", "480P", "1080P"]);
+        const resolutions = modelWidget.value === "doubao-seedance-2-6-flash"
+            ? ["720P", "1080P"]
+            : config.resolutions || (sp ? ["720P"] : ["720P", "480P", "1080P"]);
         resolutionWidget.options = { ...resolutionWidget.options, values: resolutions };
         if (!resolutions.includes(resolutionWidget.value)) resolutionWidget.value = "720P";
         const audio = widget(node, "🔊 生成音频");
@@ -137,6 +145,36 @@ function syncModelControls(node, sourceName = "") {
     } finally {
         node.__dapaoSeedance20Syncing = false;
     }
+}
+
+function seedance26Estimate(node) {
+    const flash = value(node, "🤖 模型").endsWith("-flash");
+    const resolution = value(node, "🧩 分辨率", "720P");
+    const seconds = Number(value(node, "⏱️ 时长(秒)", 5));
+    const rates = flash
+        ? { "720P": [31.92, 19.38], "1080P": [28.5, 17.1] }
+        : { "720P": [79.8, 47.88], "1080P": [87.78, 52.44], "4K": [35.34, 21.66] };
+    const [plain, video] = rates[resolution];
+    const connected = (prefix) => node.inputs?.some(input => input.name.startsWith(prefix) && input.link != null);
+    const urls = String(value(node, "🌐 公网素材URL(JSON)", "{}"));
+    if (connected("🎞️ 参考视频") || /"videos"\s*:\s*(?:\[\s*)?"[^"]+/.test(urls)) {
+        return `参考视频 ¥${video}/百万 tokens，含输入时长，按实际用量结算`;
+    }
+    const ratio = value(node, "📐 视频比例", "16:9");
+    const mode = value(node, "🎛️ 生成模式", "自动识别");
+    if (ratio === "adaptive" || connected("🎬 首帧") || ["图生视频", "首尾帧生视频"].includes(mode)) {
+        return `${seconds} 秒 · ¥${plain}/百万 tokens，按实际用量结算`;
+    }
+    const pixels = {
+        "720P": [1280 * 720, 1112 * 834, 960 * 960, 1470 * 630],
+        "1080P": [1920 * 1080, 1664 * 1248, 1440 * 1440, 2206 * 946],
+        "4K": [3840 * 2160, 3326 * 2494, 2880 * 2880, 4398 * 1886],
+    };
+    const index = ["16:9", "9:16", "4:3", "3:4", "1:1", "21:9"].indexOf(ratio);
+    const area = pixels[resolution][[0, 0, 1, 1, 2, 3][index] ?? 0];
+    // The measured 4-second outputs contained 97 frames. Settlement uses actual usage.
+    const estimate = area * (seconds * 24 + 1) / 1024 * plain / 1e6;
+    return `${seconds} 秒 · 标准分组约 ¥${estimate.toFixed(2)}，按实际用量结算`;
 }
 
 function refreshNode(node, sourceName = "") {
@@ -165,7 +203,8 @@ function refreshNode(node, sourceName = "") {
         badge.disabled = true;
         node.__dapaoSeedancePrice = badge;
     }
-    if (node.__dapaoSeedancePrice) node.__dapaoSeedancePrice.value = config.billingText || (config.globalSP ? "固定30秒，按妙笔当前模型及用户分组实际结算" : value(node, "🤖 模型") === "seedance-2.0"
+    const billing = typeof config.billingText === "function" ? config.billingText(node) : config.billingText;
+    if (node.__dapaoSeedancePrice) node.__dapaoSeedancePrice.value = billing || (config.globalSP ? "已下架，仅凭原任务 ID 查询，不提交新生成" : value(node, "🤖 模型") === "seedance-2.0"
         ? "SP按秒计费，以妙笔实际结算为准"
         : "标准版按计费用量结算，以妙笔账单为准");
     if (node.computeSize) {

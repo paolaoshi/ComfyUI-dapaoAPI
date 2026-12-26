@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -20,6 +21,10 @@ from .node_error_utils import format_node_error
 from .seedance20_allround_video_node import IO, DapaoVideoAdapter, _extract_video_url
 
 MODEL = "minimax-h3-miaobi"
+MODELS = [MODEL, "MiniMax-H3"]
+RESOLUTIONS = ["768P", "2K"]
+RATIOS = ["16:9", "9:16", "1:1", "3:4", "4:3", "21:9", "adaptive"]
+IMAGE_MODES = ["参考图", "首帧", "首尾帧"]
 BASE = "https://api.dapaoai.com"
 NODE_NAME = "DapaoMinimaxH3AllroundVideoNode"
 DISPLAY_NAME = "🦁Minimax-H3全能视频@炮老师的小课堂"
@@ -188,21 +193,22 @@ class DapaoMinimaxH3AllroundVideoNode:
         optional = {}
         for label, count, kind in [("🖼️ 参考图", 9, "IMAGE"), ("🎞️ 参考视频", 3, IO.VIDEO), ("🎵 参考音频", 3, "AUDIO")]:
             for i in range(1, count + 1):
-                optional[label + str(i)] = (kind, {"tooltip": "按编号顺序提交，全部素材合计最多12项。图片批次逐张计数，最长边压至2048px；音视频建议每段2–15秒、每类合计不超过15秒。"})
+                optional[label + str(i)] = (kind, {"tooltip": "按编号顺序提交，首尾帧与其他参考互斥。图片批次逐张计数，最长边压至2048px；音视频建议每段2–15秒、每类合计不超过15秒。"})
         optional.update({
             "🆔 继续任务ID": ("STRING", {"default": "", "tooltip": "填写原job_队列ID或视频任务ID，仅查询并保存，不发起新生成。无需重新连接素材。"}),
             "🔁 最大轮询秒数": ("INT", {"default": 3600, "min": 60, "max": 7200}),
             "⏱️ 轮询间隔": ("INT", {"default": 5, "min": 2, "max": 30}),
             "⌛ 请求超时": ("INT", {"default": 180, "min": 30, "max": 600}),
+            "🖼️ 用图方式": (IMAGE_MODES, {"default": "参考图", "tooltip": "首帧只接一张，首尾帧按顺序接两张，均不能混用音视频参考。"}),
+            "💧 AI水印": ("BOOLEAN", {"default": False}),
         })
         return {"required": {
             "🔑 API密钥": ("STRING", {"default": "", "password": True, "tooltip": "可留空使用DAPAO_API_KEY环境变量。填写的密钥可能随ComfyUI工作流保存。"}),
-            "🤖 模型": ([MODEL],),
+            "🤖 模型": (MODELS, {"default": MODEL}),
             "📝 提示词": ("STRING", {"default": "镜头缓慢推进，主体动作自然，画面稳定，无字幕", "multiline": True}),
-            "🧩 分辨率": (["720P", "1080P"], {"default": "720P"}),
-            "📐 视频比例": (["16:9", "9:16"], {"default": "16:9", "tooltip": "期望比例；上游可能沿用参考素材画幅，不能保证横竖屏。"}),
-            "⏱️ 时长(秒)": ("INT", {"default": 15, "min": 15, "max": 15, "tooltip": "低价H3固定生成约15秒并按15秒计费；旧短时长请求拒绝，不静默加收。"}),
-            "🔊 生成音频": ("BOOLEAN", {"default": True}),
+            "🧩 分辨率": (RESOLUTIONS, {"default": "768P", "tooltip": "只支持 768P 和 2K，旧工作流请重新选择并确认报价。"}),
+            "📐 视频比例": (RATIOS, {"default": "16:9", "tooltip": "纯文字须指定比例，首尾帧按素材自适应。"}),
+            "⏱️ 时长(秒)": ("INT", {"default": 5, "min": 4, "max": 15, "tooltip": "输出 4–15 秒，视频参考另计输入时长。"}),
             "🎲 随机种": ("INT", {"default": 0, "min": 0, "max": 0xFFFFFFFFFFFFFFFF,
                 "control_after_generate": "fixed", "tooltip": "仅用于缓存和任务恢复，不发送给H3。生成新视频请改变此值；恢复任务优先填写继续任务ID。"}),
         }, "optional": optional}
@@ -211,7 +217,7 @@ class DapaoMinimaxH3AllroundVideoNode:
     RETURN_NAMES = ("🎬 视频", "🆔 任务ID", "📋 响应信息", "🔗 视频URL")
     FUNCTION = "generate"
     CATEGORY = "🤖dapaoAPI/🍬大炮AI主力维护🍬"
-    DESCRIPTION = "H3妙笔文生/图生/混合参考自动识别，9图+3视频+3音频且总数≤12；成片先保存本地，原任务可继续查询。"
+    DESCRIPTION = "H3妙笔文生/图生/混合参考自动识别，最多9图、3视频和3音频；成片先保存本地，原任务可继续查询。"
 
     @staticmethod
     def media(kwargs):
@@ -221,8 +227,15 @@ class DapaoMinimaxH3AllroundVideoNode:
         counts = [sum(int(v.shape[0]) for i in range(1, 10) if (v := kwargs.get(f"🖼️ 参考图{i}")) is not None),
                   sum(kwargs.get(f"🎞️ 参考视频{i}") is not None for i in range(1, 4)),
                   sum(kwargs.get(f"🎵 参考音频{i}") is not None for i in range(1, 4))]
-        if counts[0] > 9 or sum(counts) > 12:
-            raise ValueError(f"参考素材为{counts[0]}图/{counts[1]}视频/{counts[2]}音频，共{sum(counts)}项；最多9图/3视频/3音频且合计不超过12项。")
+        if counts[0] > 9:
+            raise ValueError(f"参考素材为{counts[0]}图/{counts[1]}视频/{counts[2]}音频，共{sum(counts)}项；最多9图/3视频/3音频。")
+        mode = kwargs.get("🖼️ 用图方式", "参考图")
+        if mode not in IMAGE_MODES:
+            raise ValueError("用图方式无效。")
+        if mode != "参考图" and (counts[0] != (1 if mode == "首帧" else 2) or counts[1] or counts[2]):
+            raise ValueError("首帧需要一张图片，首尾帧需要两张图片，都不能混用参考视频或音频。")
+        if not any(counts) and kwargs.get("📐 视频比例") == "adaptive":
+            raise ValueError("纯文字生成必须明确选择画面比例。")
         if counts[2] and not (counts[0] or counts[1]):
             raise ValueError("参考音频必须同时搭配至少一张图片或一段视频。")
         blobs = [[], [], []]
@@ -239,10 +252,12 @@ class DapaoMinimaxH3AllroundVideoNode:
                 if value is not None:
                     blob = prepare(value, prefix=f"h3_{slot}_{i}")
                     total += blob[3]
-                    if blob[3] < 1.95:
-                        raise ValueError(f"{label}{i}请提供至少2秒的素材。")
+                    if len(blob[0]) > (50 if slot == 1 else 15) * 1024 * 1024:
+                        raise ValueError(f"{label}{i}文件超限，单段视频最多 50 MB，音频最多 15 MB。")
+                    if not 2 <= blob[3] <= 15:
+                        raise ValueError(f"{label}{i}请提供 2–15 秒的素材。")
                     blobs[slot].append(blob[:3])
-            if total > 15.05:
+            if total > 15:
                 raise ValueError(f"{label}合计约{total:.2f}秒，本节点按接入建议限制为15秒，请裁剪后再连接。")
         return blobs, counts
 
@@ -266,26 +281,33 @@ class DapaoMinimaxH3AllroundVideoNode:
                 submitted = client.queue(resume) if resume.startswith("job_") else {"id": resume}
             else:
                 prompt = str(kwargs.get("📝 提示词", "")).strip()
-                resolution = kwargs.get("🧩 分辨率", "720P")
+                model = kwargs.get("🤖 模型", MODEL)
+                resolution = str(kwargs.get("🧩 分辨率", "")).strip().upper()
                 ratio = kwargs.get("📐 视频比例", "16:9")
                 duration = kwargs.get("⏱️ 时长(秒)")
-                if kwargs.get("🤖 模型", MODEL) != MODEL or resolution not in ["720P", "1080P"] or ratio not in ["16:9", "9:16"]:
-                    raise ValueError("模型、分辨率或比例不受支持；H3妙笔暂不开放2K。")
-                if not prompt or type(duration) is not int or duration != 15:
-                    raise ValueError("提示词不能为空；低价H3固定按15秒生成和计费。旧短时长或未明确时长的请求已拒绝，未上传或提交。请选择15秒并确认报价。")
+                if model not in MODELS or resolution not in RESOLUTIONS or "🔊 生成音频" in kwargs:
+                    raise ValueError("H3 接口已更新，请重新选择 768P 或 2K，移除旧声音选项并核实报价。未上传或提交。")
+                if ratio not in RATIOS or not prompt or len(prompt) > 7000:
+                    raise ValueError("请选择支持的比例，提示词须为 1–7000 字。")
+                if type(duration) is not int or not 4 <= duration <= 15:
+                    raise ValueError("H3 输出时长只能选 4–15 整数秒，未上传或提交。")
                 stage = "预处理素材"
                 blobs, counts = self.media(kwargs)
                 stage = "上传并复用素材"
                 refs = ensure_asset_references(key, [b for group in blobs for b in group], base_url=BASE, timeout=client.timeout) if sum(counts) else []
-                payload = dict(model=MODEL, prompt=prompt, duration=duration, resolution=resolution.lower(), aspect_ratio=ratio,
-                               generate_audio=bool(kwargs.get("🔊 生成音频", True)))
-                offset = 0
-                for name, count in zip(["images", "videos", "audios"], counts):
-                    if count:
-                        payload[name] = refs[offset:offset + count]
-                    offset += count
                 if len(refs) != sum(counts):
                     raise RuntimeError("素材上传结果数量不符，未提交生成。")
+                frames = kwargs.get("🖼️ 用图方式", "参考图") != "参考图"
+                content = [{"type": "text", "text": prompt}]
+                urls = iter(refs)
+                for kind, count in zip(("image", "video", "audio"), counts):
+                    field = kind + "_url"
+                    for index in range(count):
+                        role = ("first_frame", "last_frame")[index] if frames else "reference_" + kind
+                        content.append({"type": field, "role": role, field: {"url": next(urls)}})
+                payload = dict(model=model, content=content, duration=duration,
+                               resolution="2k" if resolution == "2K" else "768P",
+                               ratio="adaptive" if frames else ratio, aigc_watermark=bool(kwargs.get("💧 AI水印", False)))
                 stage = "等待异步受理"
                 submitted = client.submit(payload, kwargs.get("🎲 随机种", 0))
             task = str(submitted.get("id") or "")
@@ -296,9 +318,10 @@ class DapaoMinimaxH3AllroundVideoNode:
             result = client.poll(task)
             stage = "正在保存"
             video, path = client.download(task, result)
-            info = (f"✅ H3视频已保存\n模型：{MODEL}\n队列ID：{client.queue_id}\n视频任务ID：{task}\n"
+            description = "恢复原任务，未发起新生成" if resume else f"{model} · {resolution} · {duration} 秒"
+            info = (f"✅ H3视频已保存\n{description}\n队列ID：{client.queue_id}\n视频任务ID：{task}\n"
                     f"素材：{counts[0]}图/{counts[1]}视频/{counts[2]}音频（恢复任务不重新上传）\n"
-                    f"本地文件：{path}\n实际尺寸：{video.width}×{video.height}\n新任务固定按15秒计费，实际账单为准；参考素材可能决定画幅，恢复旧任务不补扣。")
+                    f"本地文件：{path}\n实际尺寸：{video.width}×{video.height}\n视频参考按实际输入时长计费，最终以账单为准。")
             return video, task, info, _extract_video_url(result)
         except Exception as e:
             ids = f"队列ID：{client.queue_id}；视频任务ID：{client.task_id}" if client else ""
@@ -313,25 +336,29 @@ NODE_DISPLAY_NAME_MAPPINGS = {NODE_NAME: DISPLAY_NAME}
 def public_prices():
     with requests.get(BASE + '/api/pricing', timeout=10) as r:
         r.raise_for_status()
-        row = next((x for x in r.json().get('data', []) if x.get('model_name') == MODEL), {})
+        catalog = r.json()
     with requests.get(BASE + '/api/status', timeout=10) as r:
         r.raise_for_status()
         exchange = float(r.json().get('data', {}).get('usd_exchange_rate') or 0)
-    # Preserve the existing widget's rates interface; it multiplies by the fixed 15 seconds.
-    condition = r'lower\(trim\(param\("resolution"\) \?\? "720p"\)\) == "1080p" \? ([\d.]+) / ([\d.]+) : ([\d.]+) / ([\d.]+)\)'
-    expression = row.get('billing_expr', '')
-    fixed_prefix = 'video_request_price(video_duration_seconds() in [0.0, 15.0] ? 15.0 : 0.0, '
-    match = re.fullmatch(re.escape(fixed_prefix) + condition, expression)
-    if match:
-        exchange /= 15
-    else:
-        match = re.fullmatch(r'video_second_price\(' + condition, expression)
-    if not match or exchange <= 0:
+    factor = exchange * float(catalog.get("group_ratio", {}).get("default", 0))
+    if not math.isfinite(factor) or factor <= 0:
         return {}
-    a, b, c, d = map(float, match.groups())
-    if min(a, b, c, d) <= 0:
-        return {}
-    return {'1080P': a / b * exchange, '720P': c / d * exchange}
+    rates = {}
+    for row in catalog.get("data", []):
+        model = row.get("model_name")
+        if model not in MODELS or row.get("billing_mode") != "tiered_expr" or "default" not in row.get("enable_groups", []):
+            continue
+        match = re.fullmatch(r"(?:v1:)?minimax_h3_price\(([^()]*)\)", str(row.get("billing_expr", "")).strip())
+        if not match:
+            continue
+        try:
+            amounts = [float(n) * factor for n in match[1].split(",")]
+        except ValueError:
+            continue
+        if len(amounts) not in (2, 3) or not all(math.isfinite(n) and n >= 0 for n in amounts) or min(amounts[:2]) <= 0:
+            continue
+        rates[model] = {"768P": amounts[0], "2K": amounts[1], "extraImage": amounts[2] if len(amounts) == 3 else 0}
+    return rates
 
 
 try:

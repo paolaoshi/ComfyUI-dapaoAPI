@@ -26,8 +26,9 @@ from .seedance20_allround_video_node import (
 NODE_NAME = "DapaoWan30AllroundVideoNode"
 DISPLAY_NAME = "🦭万相3.0全能视频@炮老师的小课堂"
 NODE_CATEGORY = "🤖dapaoAPI/🍬大炮AI主力维护🍬"
-MODEL_OPTIONS = ["wan3.0", "wan3.0-fast", "wan3.0-video"]
-VIDEO_REFERENCE_MODELS = {"wan3.0-video"}
+MODEL_OPTIONS = ["wan3.0"]
+RETIRED_MODELS = {"wan3.0-fast", "wan3.0-video"}
+VIDEO_REFERENCE_MODELS = set()
 MODE_OPTIONS = ["文生视频", "图生视频", "首尾帧生视频", "多模态参考"]
 RESOLUTION_OPTIONS = ["720P", "1080P"]
 ASPECT_RATIO_OPTIONS = ["自适应", "16:9", "9:16", "1:1"]
@@ -81,7 +82,7 @@ class DapaoWan30AllroundVideoNode:
         for index in range(1, MAX_IMAGES + 1):
             optional[f"🖼️ 参考图{index}"] = ("IMAGE", {"tooltip": f"多模态参考图，最多{MAX_IMAGES}张，合计不超过20MB；提示词可按上传顺序写“图{index}”。"})
         for index in range(1, MAX_VIDEOS + 1):
-            optional[f"🎞️ 参考视频{index}"] = (IO.VIDEO, {"tooltip": f"仅wan3.0-video，多段合计不超过15秒；自动转MP4/H.264/AAC、≤1080p/30fps；提示词写“视频{index}”。"})
+            optional[f"🎞️ 参考视频{index}"] = (IO.VIDEO, {"tooltip": "保留旧工作流连线。参考视频请使用 Wan3.0 官方全能视频节点。"})
         for index in range(1, MAX_AUDIOS + 1):
             optional[f"🎵 参考音频{index}"] = ("AUDIO", {"tooltip": f"参考音频最多5个、合计不超过15MB；自动转MP3；提示词写“音频{index}”。"})
         return {"required": {
@@ -93,7 +94,7 @@ class DapaoWan30AllroundVideoNode:
             "📝 提示词": ("STRING", {"multiline": True, "default": "电影感镜头，主体动作自然，画面稳定，光影与声音细节丰富"}),
             "🧩 分辨率": (RESOLUTION_OPTIONS, {"default": "720P"}),
             "📐 视频比例": (ASPECT_RATIO_OPTIONS, {"default": "自适应"}),
-            "⏱️ 时长(秒)": (DURATION_OPTIONS, {"default": "5", "tooltip": "2–30秒；使用参考视频时最多15秒。"}),
+            "⏱️ 时长(秒)": (DURATION_OPTIONS, {"default": "5", "tooltip": "2–30秒。"}),
             "🔊 生成音频": ("BOOLEAN", {"default": True}),
             "🎲 随机种": ("INT", {"default": 0, "min": 0, "max": 0xFFFFFFFFFFFFFFFF,
                 "control_after_generate": "randomize",
@@ -104,7 +105,7 @@ class DapaoWan30AllroundVideoNode:
     RETURN_NAMES = ("🎬 视频", "🆔 任务ID", "📋 响应信息", "🔗 视频URL")
     FUNCTION = "generate"
     CATEGORY = NODE_CATEGORY
-    DESCRIPTION = "Wan 3.0/fast/video 文生、图生、首尾帧和多模态参考；10图/5音频，video型号支持5段参考视频；本地预处理、asset复用和持久队列。"
+    DESCRIPTION = "Wan 3.0 文生、图生、首尾帧和多模态参考，最多10图和5段音频。本地预处理、asset复用和持久队列。"
 
     @staticmethod
     def _safe_response(value):
@@ -146,7 +147,7 @@ class DapaoWan30AllroundVideoNode:
 
     def _generate_sync(self, **kwargs):
         submitted, final, payload, stage = {}, {}, {}, "校验参数"
-        model = str(kwargs.get("🤖 模型") or "wan3.0")
+        model = str(kwargs.get("🤖 模型", "wan3.0"))
         try:
             api_key = str(kwargs.get("🔑 API密钥") or os.environ.get("DAPAO_API_KEY", "")).strip()
             prompt = str(kwargs.get("📝 提示词") or "").strip()
@@ -157,6 +158,8 @@ class DapaoWan30AllroundVideoNode:
             cache_seed = int(kwargs.get("🎲 随机种", 0))
             if not api_key:
                 raise ValueError("请填写 dapaoAI API 密钥。")
+            if model in RETIRED_MODELS:
+                raise ValueError(f"{model} 已下架，请手动重新选择可用模型。")
             if model not in MODEL_OPTIONS or mode not in MODE_OPTIONS:
                 raise ValueError("模型或生成模式不受支持。")
             if not prompt:
@@ -188,7 +191,7 @@ class DapaoWan30AllroundVideoNode:
                     video = kwargs.get(f"🎞️ 参考视频{index}")
                     if video is not None:
                         if model not in VIDEO_REFERENCE_MODELS:
-                            raise ValueError("参考视频仅支持 wan3.0-video，请切换模型或移除视频。")
+                            raise ValueError("wan3.0 不支持参考视频，请使用 Wan3.0 官方全能视频节点或移除视频。")
                         blob = prepare_video(video, prefix=f"wan30_video_{index}", target_bytes=10 * MIB)
                         video_seconds += blob[3]
                         video_blobs.append(blob[:3])

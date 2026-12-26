@@ -1,6 +1,7 @@
 """Seedream 5.5 IMAGE node; reuse shared uploads, receipts, downloads and errors."""
 import asyncio
 from .dola_seedream55 import DapaoDolaSeedream55
+from .seedream55_official_node import DapaoSeedream55OfficialImageNode
 from . import seedream55_image as model
 from . import gpt_image_2_allround_node as images
 from .image_input_utils import tensor_to_png_bytes
@@ -71,5 +72,13 @@ class DapaoSeedream55ImageNode:
             raise RuntimeError(format_node_error(error, context=__name__)) from None
 
 
-NODE_CLASS_MAPPINGS = {NODE_NAME: DapaoSeedream55ImageNode, "DapaoDolaSeedream55": DapaoDolaSeedream55}
-NODE_DISPLAY_NAME_MAPPINGS = {NODE_NAME: DISPLAY_NAME, "DapaoDolaSeedream55": "Seedream 5.5 国际版 · 生图与图层拆分"}
+NODE_CLASS_MAPPINGS = {
+    NODE_NAME: DapaoSeedream55ImageNode,
+    "DapaoDolaSeedream55": DapaoDolaSeedream55,
+    "DapaoSeedream55OfficialImageNode": DapaoSeedream55OfficialImageNode,
+}
+NODE_DISPLAY_NAME_MAPPINGS = {
+    NODE_NAME: DISPLAY_NAME,
+    "DapaoDolaSeedream55": "Seedream 5.5 国际版 · 生图与图层拆分",
+    "DapaoSeedream55OfficialImageNode": DapaoSeedream55OfficialImageNode.DISPLAY_NAME,
+}

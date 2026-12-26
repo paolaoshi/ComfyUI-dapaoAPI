@@ -214,10 +214,10 @@ class Image25Tests(unittest.TestCase):
         schema = base.DapaoGPTImage2AllroundNode.INPUT_TYPES()
         self.assertEqual(schema["required"]["🎨 画质"][0], ["低画质", "标准画质", "高画质"])
         for label, resolution, model, price, size in [
-            ("image-2", "1K", "image-2-1k", "0.06", "16:9"),
-            ("image-2", "2K", "image-2-2k", "0.12", "16:9"),
+            ("image-2", "1K", "image-2-1k", "0.08", "16:9"),
+            ("image-2", "2K", "image-2-2k", "0.18", "16:9"),
             ("image-2", "4K", "image-2-4k", "0.18", "16:9"),
-            (base.OFFICIAL_STABLE_MODEL_LABEL, "4K", "image-2-office", "0.60", "3840x2160"),
+            (base.OFFICIAL_STABLE_MODEL_LABEL, "4K", "image-2-office", "0.80", "3840x2160"),
         ]:
             with patch.object(base, "submit_json_task", return_value=result()) as submit:
                 output = self.run_node(base.DapaoGPTImage2AllroundNode(), **{"🤖 模型": label, "🧩 清晰度": resolution, "📐 图片尺寸/比例": "16:9"})

@@ -14,6 +14,7 @@ import json
 import mimetypes
 import os
 import random
+import re
 import sqlite3
 import tempfile
 import threading
@@ -190,9 +191,11 @@ class RuntimeStore:
             )
 
     def claim_job(
-        self, scope: str, endpoint: str, request_hash: str, *, reuse_succeeded: bool = False
+        self, scope: str, endpoint: str, request_hash: str, *, reuse_succeeded: bool = False,
+        protect_submission: bool = False, keep_identity: bool = False
     ) -> sqlite3.Row:
-        cutoff = time.time() - _JOB_RECOVERY_SECONDS
+        # Expiring media links cannot authorize another generation for the same fixed seed.
+        cutoff = 0 if keep_identity else time.time() - _JOB_RECOVERY_SECONDS
         recoverable = "('submitting','queued','running','indeterminate')"
         if reuse_succeeded:
             recoverable = "('submitting','queued','running','indeterminate','succeeded')"
@@ -206,10 +209,16 @@ class RuntimeStore:
             ).fetchall()
             for row in rows:
                 if row["status"] == "succeeded" and not str(row["result_json"] or "").strip():
+                    if keep_identity:
+                        raise DreamBrushIndeterminateError("缺少已提交任务的原始回执，请先核对记录，勿重复生成。")
                     continue
                 with _ACTIVE_JOB_LOCK:
                     if row["idempotency_key"] in _ACTIVE_JOB_KEYS:
+                        if protect_submission:
+                            raise DreamBrushRuntimeError("相同任务已在运行，请等待原任务，不要重复生成。")
                         continue
+                    if protect_submission and row["status"] == "submitting" and not row["job_id"]:
+                        raise DreamBrushIndeterminateError("上次提交未取得回执，请先核对原记录，已阻止重复生成。")
                     _ACTIVE_JOB_KEYS.add(row["idempotency_key"])
                 return row
             key = f"dapao-{uuid.uuid4()}"
@@ -287,13 +296,13 @@ def _response_message(response: requests.Response) -> str:
     return text or str(data)[:1200]
 
 
-def _friendly_asset_error(status: int, message: str, kind: str = "") -> str:
+def _friendly_asset_error(status: int, message: str, kind: str = "", *, retried: bool = True) -> str:
     labels = {
         400: "素材参数或格式不符合要求",
         401: "API 密钥无效，请检查认证信息",
         403: "当前 API 账号没有该素材的访问权限",
         413: "素材文件过大，请压缩、转码或减少素材",
-        429: "素材上传或查询请求过多，已按中转站要求退避后仍未成功",
+        429: "素材上传或查询请求过多，" + ("已按中转站要求退避后仍未成功" if retried else "请稍后再试"),
         500: "素材服务内部暂时异常",
         502: "素材服务连接上游存储失败",
         503: "素材服务繁忙或正在维护",
@@ -649,6 +658,41 @@ def queue_job_metadata(payload: dict) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def resume_queue_job(api_key: str, job_id: str, *, timeout: int = 180, max_poll_seconds: int = 1200,
+                     interrupt_callback: Callable[[], None] | None = None) -> dict:
+    """Read an existing Miaobi job, even when this PC has no outbox record."""
+    if not re.fullmatch(r"job_[A-Za-z0-9_-]{1,120}", job_id):
+        raise ValueError("请填写以 job_ 开头的原任务 ID。")
+    url = f"{DEFAULT_BASE_URL}/v1/queue/jobs/{job_id}"
+    headers = {"Authorization": f"Bearer {api_key}"}
+    deadline = time.monotonic() + max_poll_seconds
+    delay = 0
+    while time.monotonic() < deadline:
+        if interrupt_callback:
+            interrupt_callback()
+        response = _request_with_retry("GET", url, headers=headers, gate=_POLL_GATE,
+                                       timeout=min(timeout, 60), allow_redirects=False)
+        if response.status_code != 200:
+            raise DreamBrushHTTPError(response.status_code, _response_message(response))
+        job = _job_layer(_json_response(response, "原任务查询"))
+        state = str(job.get("status") or "").lower()
+        if state in {"queued", "running"}:
+            time.sleep(_POLL_DELAYS[delay])
+            delay = min(delay + 1, len(_POLL_DELAYS) - 1)
+            continue
+        if state != "succeeded":
+            reason = job.get("error") or job.get("message") or ""
+            raise DreamBrushRuntimeError(f"原任务 {job_id} 状态 {state or '未知'}。{reason} 请先核实原单。")
+        response = _request_with_retry("GET", url + "/result", headers=headers, gate=_POLL_GATE,
+                                       timeout=timeout, allow_redirects=False)
+        if response.status_code != 200:
+            raise DreamBrushHTTPError(response.status_code, _response_message(response))
+        result = _json_response(response, "原任务结果")
+        result["_dapao_queue"] = {"mode": "persistent", "job_id": job_id, "status": state}
+        return result
+    raise DreamBrushRuntimeError(f"原任务 {job_id} 还未完成，请稍后恢复同一任务。")
+
+
 def submit_json_task(
     *,
     api_key: str,
@@ -663,6 +707,7 @@ def submit_json_task(
     max_poll_seconds: int | None = None,
     recovery_salt: str | int | None = None,
     reuse_succeeded: bool = False,
+    prepare_submission: Callable[[dict], dict] | None = None,
 ) -> dict:
     """Submit one paid JSON request through DreamBrush's persistent queue.
 
@@ -670,7 +715,33 @@ def submit_json_task(
     synchronous response remains supported without a second paid submission.
     """
     base_url = base_url.rstrip("/")
-    transformed = externalize_payload_assets(payload, api_key, base_url, timeout)
+    # Apply the text-only contract before asset upload, hashing and outbox
+    # lookup. The same request builder serves single-turn, history and tools.
+    if endpoint == "/v1/chat/completions" and payload.get("model") == "gpt-6.3-astra":
+        payload = dict(payload)
+        for message in payload.get("messages", []):
+            content = message.get("content")
+            if isinstance(content, list) and all(
+                isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
+                for part in content
+            ):
+                continue
+            if not isinstance(content, str):
+                raise ValueError("GPT 6.3 Astra 仅支持文字，请断开图片、音频或视频输入。")
+        if "max_tokens" in payload:
+            if "max_completion_tokens" in payload:
+                raise ValueError("请只使用节点的最大输出令牌设置。")
+            payload["max_completion_tokens"] = payload.pop("max_tokens")
+        # Persistent jobs return a complete response, not an SSE stream.
+        payload["stream"] = False
+        payload.pop("stream_options", None)
+    # Short-lived direct upload URLs are not a stable job identity. Callers
+    # with such inputs pass content digests, then replace them only for a new POST.
+    direct_media = endpoint == "/v1/videos" and payload.get("model") in {"muse2", "seed-audio-1.5", "kling-4.5-preview"}
+    official_image = endpoint == "/v1/images/generations" and payload.get("model") == "seedream-5.5-official"
+    strict_receipt = direct_media or official_image
+    transformed = (dict(payload) if direct_media or prepare_submission is not None
+                   else externalize_payload_assets(payload, api_key, base_url, timeout))
     # ``Prefer: respond-async`` is the single queue contract.  Do not pass a
     # legacy body-level async switch to the worker, otherwise some old model
     # adapters would enqueue a second upstream task instead of returning the
@@ -684,7 +755,10 @@ def submit_json_task(
         hash_payload = {"payload": transformed, "recovery_salt": str(recovery_salt)}
     request_hash = _canonical_hash(hash_payload)
     store = runtime_store()
-    row = store.claim_job(scope, endpoint, request_hash, reuse_succeeded=reuse_succeeded)
+    protect = strict_receipt or (endpoint == "/v1/videos" and payload.get("model") == "happywan-miaobi")
+    row = store.claim_job(scope, endpoint, request_hash, reuse_succeeded=reuse_succeeded,
+                          protect_submission=protect, keep_identity=strict_receipt)
+    receipt = {}
     key = str(row["idempotency_key"])
     job_id = str(row["job_id"] or "")
     existing_status = str(row["status"])
@@ -706,7 +780,16 @@ def submit_json_task(
         raise DreamBrushHTTPError(response.status_code, message)
 
     try:
+        if protect and existing_status in ("queued", "running") and row["result_json"]:
+            try:
+                receipt = json.loads(row["result_json"]).get("_dapao_queue", {})
+            except (ValueError, AttributeError):
+                # The job ID is stored separately. A broken receipt must not
+                # prevent resuming that original job or trigger a new POST.
+                receipt = {}
         if existing_status == "indeterminate":
+            if official_image and job_id:
+                raise DreamBrushIndeterminateError(f"原任务 {job_id} 状态待核实，只能恢复原任务，禁止重新提交。")
             raise DreamBrushIndeterminateError(
                 "该逻辑任务此前进入 indeterminate 状态，禁止自动重新提交，以免重复生成或重复扣费。"
             )
@@ -723,38 +806,71 @@ def submit_json_task(
                 )
             return recovered
         if not job_id:
+            if prepare_submission is not None:
+                try:
+                    transformed = prepare_submission(transformed)
+                except BaseException:
+                    # ComfyUI interrupts inherit BaseException. No generation left this client.
+                    store.update_job(key, status="failed", error="asset preparation failed")
+                    raise
+            if official_image and interrupt_callback:
+                try:
+                    interrupt_callback()
+                except BaseException:
+                    store.update_job(key, status="failed", error="stopped before dispatch")
+                    raise
             try:
                 response = _request_with_retry(
                     "POST", f"{base_url}/{endpoint.lstrip('/')}", headers=headers, json=transformed,
                     # A paid submit is never retried in-process. If its response is
                     # lost, the outbox keeps this key for a later explicit recovery.
-                    timeout=timeout, attempts=1, gate=_SUBMIT_GATE,
+                    timeout=timeout, attempts=1, gate=_SUBMIT_GATE, allow_redirects=not strict_receipt,
                 )
             except (requests.ConnectionError, requests.Timeout) as error:
                 store.update_job(key, status="submitting", error=str(error))
+                if protect:
+                    raise DreamBrushIndeterminateError(
+                        "提交回执中断，已保留原记录，请先核对任务，不要重新生成。"
+                    ) from error
                 raise DreamBrushRuntimeError(
                     "付费任务提交回包中断；已保存原幂等键，下次执行会复用同一键恢复，不会生成新键。"
                 ) from error
-            if response.status_code >= 400:
-                store.update_job(key, status="failed", error=f"HTTP {response.status_code}")
+            if response.status_code >= 400 or (strict_receipt and response.status_code >= 300):
+                uncertain = ((protect and response.status_code >= 500)
+                             or (strict_receipt and (response.status_code < 400 or response.status_code == 408))
+                             or (official_image and response.status_code == 409))
+                store.update_job(key, status="indeterminate" if uncertain else "failed", error=f"HTTP {response.status_code}")
                 raise_http(response)
+            if protect or payload.get("model") == "gpt-6.3-astra":
+                request_id = response.headers.get("X-Oneapi-Request-Id") or response.headers.get("X-Request-Id")
+                if request_id:
+                    receipt["request_id"] = request_id
             submitted = _json_response(response, "任务提交")
             if response.status_code != 202:
-                submitted.setdefault("_dapao_queue", {"mode": "synchronous"})
+                submitted.setdefault("_dapao_queue", {"mode": "synchronous", **receipt})
                 store.update_job(key, status="succeeded", result=submitted if reuse_succeeded else None)
                 return submitted
             layer = _job_layer(submitted)
             job_id = str(layer.get("id") or layer.get("job_id") or "").strip()
+            if official_image and not re.fullmatch(r"job_[A-Za-z0-9_-]{1,120}", job_id):
+                job_id = ""
             if not job_id:
                 store.update_job(key, status="indeterminate", error="HTTP 202 missing job id")
                 raise DreamBrushIndeterminateError("中转站返回 HTTP 202 但没有 Job ID，已停止自动操作。")
             state = str(layer.get("status") or "queued").lower()
-            store.update_job(key, status=state, job_id=job_id)
+            if strict_receipt and state not in {"queued", "running"}:
+                # An accepted delivery job still needs an authoritative result.
+                state = "queued"
+            store.update_job(key, status=state, job_id=job_id,
+                             result={"_dapao_queue": receipt} if protect and receipt else None)
         while time.monotonic() < deadline:
             if interrupt_callback:
                 try:
                     interrupt_callback()
                 except BaseException:
+                    if official_image:
+                        # Stop local waiting only. The same paid job stays recoverable.
+                        raise
                     try:
                         with _POLL_GATE:
                             status_response = requests.get(
@@ -806,7 +922,7 @@ def submit_json_task(
                 if result_response.status_code >= 400:
                     raise_http(result_response)
                 result = _json_response(result_response, "队列任务结果")
-                result.setdefault("_dapao_queue", {"mode": "persistent", "job_id": job_id, "status": state})
+                result.setdefault("_dapao_queue", {"mode": "persistent", "job_id": job_id, "status": state, **receipt})
                 store.update_job(
                     key, status="succeeded", job_id=job_id,
                     result=result if reuse_succeeded else None,
@@ -840,6 +956,13 @@ def submit_json_task(
                         # Preserve the original terminal error when an older
                         # gateway does not expose failed results.
                         pass
+                if ((strict_receipt and state in {"expired", "canceled"})
+                        or (official_image and state == "failed")):
+                    # A queue failure by itself cannot prove that the provider did not bill.
+                    store.update_job(key, status="indeterminate", job_id=job_id, error=state)
+                    raise DreamBrushIndeterminateError(
+                        f"任务 {job_id} 返回 {state}，请核实原单，勿重新生成。{message}"
+                    )
                 store.update_job(key, status=state, job_id=job_id, error=state)
                 if state == "indeterminate":
                     raise DreamBrushIndeterminateError(f"任务 {job_id} 状态无法确认：{message}；禁止自动重提。")
@@ -860,6 +983,10 @@ def submit_json_task(
             "将继续查询同一任务，不重新提交该任务的生成请求。"
             "\n不要改随机种或清理恢复记录来重试，以免创建新任务。"
         ) from None
+    except DreamBrushRuntimeError as error:
+        if official_image and job_id and job_id not in str(error):
+            raise DreamBrushRuntimeError(f"{error}\n请恢复原任务 {job_id}，不要重新生成。") from error
+        raise
     finally:
         store.release_job(key)
 
@@ -868,5 +995,5 @@ __all__ = [
     "AssetBlob", "AssetClient", "AssetRecord", "DreamBrushHTTPError",
     "DreamBrushIndeterminateError", "DreamBrushRuntimeError", "RuntimeStore",
     "account_scope", "ensure_asset_references", "externalize_payload_assets",
-    "queue_job_metadata", "runtime_store", "submit_json_task",
+    "queue_job_metadata", "resume_queue_job", "runtime_store", "submit_json_task",
 ]

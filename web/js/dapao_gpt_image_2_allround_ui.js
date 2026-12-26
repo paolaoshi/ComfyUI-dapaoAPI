@@ -1,7 +1,8 @@
 import { app } from "../../../scripts/app.js";
 import { api } from "../../../scripts/api.js";
 
-const NODE_TYPES = ["DapaoOviSvgNode", "DapaoGPTImage2AllroundNode", "DapaoGPTImage25AllroundNode", "DapaoGPTImage26AllroundNode", "DapaoQwenImage3AllroundNode", "DapaoSeedream55ImageNode"];
+const SEEDREAM_OFFICIAL = "DapaoSeedream55OfficialImageNode";
+const NODE_TYPES = ["DapaoOviSvgNode", "DapaoGPTImage2AllroundNode", "DapaoGPTImage25AllroundNode", "DapaoGPTImage26AllroundNode", "DapaoQwenImage3AllroundNode", "DapaoSeedream55ImageNode", SEEDREAM_OFFICIAL];
 const REGISTER_URL = "https://api.dapaoai.com/sign-up?aff=vcOZ";
 const REGISTER_WIDGET_NAME = "👉点此注册API密钥👈";
 const MODEL_MIGRATIONS = {
@@ -95,6 +96,84 @@ function ensureRegisterButton(node) {
     node.__dapaoRegisterWidget = registerWidget;
 }
 
+function refreshOfficial(node) {
+    const operation = value(node, "操作", "生成");
+    const restore = operation === "恢复原任务";
+    const quoteOnly = operation === "仅报价";
+    const layers = value(node, "玩法") === "图层拆分";
+    const custom = value(node, "🧩 清晰度") === "自定义像素";
+    const job = String(value(node, "原任务ID")).trim();
+    setWidgetHidden(node, "原任务ID", !restore && !job);
+    setWidgetHidden(node, "玩法", restore);
+    setWidgetHidden(node, "📝 提示词", restore || quoteOnly);
+    setWidgetHidden(node, "🧩 清晰度", restore || layers);
+    setWidgetHidden(node, "📐 图片尺寸/比例", restore || layers || custom);
+    for (const name of ["宽度", "高度"]) setWidgetHidden(node, name, restore || layers || !custom);
+    for (const name of ["图像格式", "背景"]) setWidgetHidden(node, name, restore || layers || quoteOnly);
+    for (const name of ["拆层清晰度", "最多输出张数"]) setWidgetHidden(node, name, restore || !layers);
+    setWidgetHidden(node, "文字识别", restore || !layers || quoteOnly);
+    setWidgetHidden(node, "水印", restore || quoteOnly);
+    setWidgetHidden(node, "仅报价参考图张数", !quoteOnly || layers);
+
+    if (!node.__seedreamPrice && node.addCustomWidget) {
+        node.__seedreamPrice = {
+            name: "💰 正在查询报价…", type: "DAPAO_IMAGE_PRICE", serialize: false,
+            computeSize() { return [290, 25]; },
+            draw(ctx, owner, width, y) {
+                const w = Number(owner?.size?.[0]) || width;
+                ctx.save();
+                ctx.fillStyle = "#d8bd89";
+                ctx.font = "12px sans-serif";
+                ctx.textAlign = "center";
+                ctx.fillText(this.name, w / 2, y + 16, w - 14);
+                ctx.restore();
+            },
+        };
+        node.addCustomWidget(node.__seedreamPrice);
+    }
+    const label = node.__seedreamPrice;
+    if (!label) return;
+    clearTimeout(label.timer);
+    const sequence = label.sequence = (label.sequence || 0) + 1;
+    if (restore || (job && !quoteOnly)) {
+        label.name = restore ? "只查询原任务，不会重新提交" : "已填写任务 ID，请切换到恢复原任务";
+        return;
+    }
+    const wires = node.inputs?.filter(i => /^🖼️ 图像\d+$/.test(i.name) && i.link != null).length || 0;
+    if (layers && !quoteOnly && wires !== 1) {
+        label.name = "图层拆分需要接入 1 张图片";
+        return;
+    }
+    if (!quoteOnly && !layers && value(node, "背景") === "transparent" && value(node, "图像格式") === "jpeg") {
+        label.name = "透明输出请选择 PNG";
+        return;
+    }
+    const form = {references: quoteOnly ? (layers ? 1 : Number(value(node, "仅报价参考图张数", 0))) : wires};
+    for (const name of ["🔑 API密钥", "玩法", "🧩 清晰度", "📐 图片尺寸/比例", "宽度", "高度", "拆层清晰度", "最多输出张数"]) {
+        form[name] = value(node, name);
+    }
+    label.name = "💰 正在查询报价…";
+    label.timer = setTimeout(async () => {
+        try {
+            const response = await api.fetchApi("/dapao/seedream55-official/quote", {
+                method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(form),
+            });
+            const price = await response.json();
+            if (sequence !== label.sequence) return;
+            const numbers = layers ? [price.min_total, price.max_total] : [price.total];
+            if (!response.ok || price.currency !== "CNY" || price.mode !== (layers ? "range" : "amount")
+                || !numbers.every(n => Number.isFinite(n) && n > 0) || numbers[0] > numbers.at(-1)) throw Error();
+            const total = numbers.map(n => "¥" + Number(n.toFixed(4))).join("–");
+            const basis = layers ? "按实际输出张数和尺寸结算" :
+                quoteOnly ? form.references + " 张参考图" : wires ? "按连线预估，提交时按去重张数" : "文生图";
+            label.name = "💰 " + total + " · " + basis;
+        } catch {
+            if (sequence === label.sequence) label.name = "💰 暂无报价，请检查密钥和参数";
+        }
+        node.setDirtyCanvas?.(true, true);
+    }, 350);
+}
+
 function refreshNode(node) {
     if (!NODE_TYPES.includes(nodeType(node))) return;
     const model = widget(node, "🤖 模型");
@@ -108,7 +187,9 @@ function refreshNode(node) {
     if (nodeType(node) !== "DapaoOviSvgNode" && model?.value?.endsWith?.("-ovi")) model.tooltip = "使用妙笔默认分组密钥；普通图选 1K、1:1、每次 1 张，可接 1 张参考图。2.6 矢量图使用 OVI SVG 文生图节点。按实际 Token 结算。";
     const seedream55 = nodeType(node) === "DapaoSeedream55ImageNode";
     if (seedream55 && model) model.tooltip = "Seedream 5.5：1K/2K、十种比例、最多6张参考图，每次1张。基础价0.20元/张，账户倍率另计。";
-    const asyncMode = seedream55 || Boolean(value(node, "⚡ 异步模式", false));
+    const official = nodeType(node) === SEEDREAM_OFFICIAL;
+    if (official) refreshOfficial(node);
+    const asyncMode = seedream55 || official || Boolean(value(node, "⚡ 异步模式", false));
 
     // 新版本已移除“模式”控件，模式只由实际图像连线自动决定。
     const legacyModeWidget = widget(node, "🔀 模式");
@@ -182,7 +263,8 @@ app.registerExtension({
         const onConfigure = nodeTypeClass.prototype.onConfigure;
         nodeTypeClass.prototype.onConfigure = function () {
             const config = arguments[0];
-            let values = Array.isArray(config?.widgets_values) ? [...config.widgets_values] : null;
+            let values = nodeData.name !== SEEDREAM_OFFICIAL && Array.isArray(config?.widgets_values)
+                ? [...config.widgets_values] : null;
             if (values && MODEL_MIGRATIONS[nodeData.name]?.[values[1]]) {
                 values[1] = MODEL_MIGRATIONS[nodeData.name][values[1]];
             }
