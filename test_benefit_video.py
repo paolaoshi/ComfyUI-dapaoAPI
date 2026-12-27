@@ -29,7 +29,7 @@ class BenefitVideoContract(unittest.IsolatedAsyncioTestCase):
         for cls, resolutions, low, high in [
             (v.DapaoSeedance25BenefitVideo, ["720P"], 5, 30),
             (v.DapaoSeedance26BenefitVideo, ["720P"], 4, 30),
-            (v.DapaoWan4BenefitVideo, ["480P", "720P", "1080P"], 4, 45),
+            (v.DapaoWan4BenefitVideo, ["720P", "1080P"], 4, 45),
         ]:
             self.assertTrue(inspect.iscoroutinefunction(getattr(cls, cls.FUNCTION)))
             schema = cls.INPUT_TYPES()["required"]
@@ -47,6 +47,24 @@ class BenefitVideoContract(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(call["payload"]["model"], cls.MODEL_ID)
                     for k in ("model", "resolution", "seconds"):
                         self.assertEqual(quote[k], call["payload"][k])
+
+    async def test_paused_wan4_requires_new_selection_or_explicit_task_id(self):
+        node = v.DapaoWan4BenefitVideo()
+        old = dict(self.args, 分辨率="480P", 视频1=True)
+        self.assertIsNot(node.VALIDATE_INPUTS(操作="生成", 分辨率="480P"), True)
+        for mode in ["仅报价", "生成"]:
+            with self.assertRaisesRegex(RuntimeError, "480P"):
+                await node.generate(**dict(old, 操作=mode))
+        self.assertIs(node.VALIDATE_INPUTS(操作="恢复原任务", 分辨率="480P"), True)
+        for fields in [dict(操作="恢复原任务", 原任务ID=""), dict(原任务ID="task_123")]:
+            with self.assertRaisesRegex(RuntimeError, "任务 ID"):
+                await node.generate(**dict(self.args, **fields))
+        result = await node.generate(**dict(old, 操作="恢复原任务", 原任务ID="task_123"))
+        self.assertEqual(result[1], "task_123")
+        self.client.poll.assert_called_once_with("task_123", 3600, 5, endpoint="/v1/videos")
+        self.client.upload_many.assert_not_called()
+        self.req.assert_not_called()
+        self.submit.assert_not_called()
 
     async def test_media(self):
         with patch.object(v, "prepare_image_tensor", return_value=[(b"png","i.png","image/png")]), \

@@ -4,7 +4,8 @@ import { api } from "../../../scripts/api.js";
 const LOW_COST = "DapaoHappyWanMiaobiVideo";
 const PRIME = "DapaoHappyWanPrimeVideo";
 const HAPPY_TYPES = [LOW_COST, "DapaoHappyWanVideo", PRIME];
-const BENEFITS = ["DapaoSeedance25BenefitVideo", "DapaoSeedance26BenefitVideo", "DapaoWan4BenefitVideo"];
+const WAN4 = "DapaoWan4BenefitVideo";
+const BENEFITS = ["DapaoSeedance25BenefitVideo", "DapaoSeedance26BenefitVideo", WAN4];
 const KLING45 = "DapaoKling45VideoNode";
 const MUSE2 = "DapaoMuse2VideoNode";
 const SEED_AUDIO = "DapaoSeedAudio15Node";
@@ -157,8 +158,12 @@ function refreshQuotedMedia(node) {
     }
     clearTimeout(label.timer);
     const sequence = label.sequence = (label.sequence || 0) + 1;
-    if (direct && value(node, "操作") === "恢复原任务") {
+    if ((direct || form.node === WAN4) && value(node, "操作") === "恢复原任务") {
         label.name = "只查询原任务，请填写任务 ID";
+        return;
+    }
+    if (form.node === WAN4 && String(form.resolution).trim().toUpperCase() === "480P") {
+        label.name = "480P 暂停新建，请手动选择 720P 或 1080P";
         return;
     }
     label.name = "💰 正在查询报价…";
@@ -262,7 +267,12 @@ app.registerExtension({
                 const args = Array.from(arguments);
                 if (name === "onConfigure" && args[0]) args[0] = migrateWidgetValues(args[0]);
                 const savedModel = name === "onConfigure" ? args[0]?.widgets_values?.[1] : null;
+                const savedResolution = name === "onConfigure" ? args[0]?.widgets_values?.[3] : null;
                 const result = original?.apply(this, args);
+                if (nodeData.name === WAN4 && String(savedResolution).trim().toUpperCase() === "480P") {
+                    const resolution = widget(this, "分辨率");
+                    if (resolution) resolution.value = "480P";
+                }
                 // Keep a retired selection invalid until the user explicitly picks a replacement.
                 if (nodeData.name === "DapaoWan30AllroundVideoNode" && RETIRED_MODELS.has(savedModel)) {
                     const model = widget(this, "🤖 模型");

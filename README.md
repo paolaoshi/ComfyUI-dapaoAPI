@@ -20,7 +20,7 @@ Seedance 2.5 SP 已停止新生成。旧节点保留连线和输出，标记为�
 
 ## 2026-12-20 福利视频
 
-新增 [Seedance 2.5、Seedance 2.6、Wan 4 福利版](docs/BENEFIT_VIDEO.md)。按条询价，默认 720P 和 5 秒。Wan 4 可在同一节点切换 480P、720P、1080P。保留原有独立版本和工作流。
+新增 [Seedance 2.5、Seedance 2.6、Wan 4 福利版](docs/BENEFIT_VIDEO.md)。按条询价，默认 720P 和 5 秒。Wan 4 可在同一节点切换 720P、1080P，480P 已暂停新建。旧单可凭任务 ID 恢复。保留原有独立版本和工作流。
 
 ## 2026-12-19 大炮 API 模型更新
 

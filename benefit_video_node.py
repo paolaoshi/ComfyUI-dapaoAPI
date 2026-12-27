@@ -15,6 +15,25 @@ from .happywan_video_node import (
 )
 
 RATIOS = ["16:9", "9:16", "4:3", "3:4", "1:1", "21:9"]
+OPERATIONS = ["生成", "仅报价", "恢复原任务"]
+RESTORE_FIELD = ("STRING", {"default": "", "tooltip": "选择「恢复原任务」并填入妙笔任务 ID。只查询原单。"})
+
+
+def _credentials_and_task(inputs):
+    key = (inputs.get("🔑 API密钥") or os.getenv("DAPAO_API_KEY", "")).strip()
+    if not key:
+        raise ValueError("请填写妙笔 API 密钥。")
+    operation = inputs["操作"]
+    task = (inputs.get("原任务ID") or "").strip()
+    if operation not in OPERATIONS:
+        raise ValueError("请选择生成、仅报价或恢复原任务。")
+    if operation == "恢复原任务":
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", task):
+            raise ValueError("请填写原妙笔任务 ID。不能填入链接或其他凭证。")
+        return key, task
+    if task and operation == "生成":
+        raise ValueError("已有任务 ID，请先选择「恢复原任务」。如确需新生成，请清空原任务 ID。")
+    return key, ""
 
 
 def quote_media(key, **parameters):
@@ -167,8 +186,34 @@ class DapaoWan4BenefitVideo(_BenefitVideo):
     LABEL = "Wan 4 福利版"
     MAX_IMAGES = 50
     MAX_SECONDS = 45
-    RESOLUTIONS = ("480P", "720P", "1080P")
-    DESCRIPTION = "480P、720P、1080P，4～45 秒。最多 50 图、10 视频、10 音频。视频参考单独计价，成片可能带声。"
+    RESOLUTIONS = ("720P", "1080P")
+    DESCRIPTION = "720P、1080P，4～45 秒。最多 50 图、10 视频、10 音频。视频参考单独计价，成片可能带声。480P 暂停新建，已有任务可凭 ID 恢复。"
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        schema = super().INPUT_TYPES()
+        schema["required"]["操作"] = (OPERATIONS,)
+        # Append an optional widget to keep all saved widget positions unchanged.
+        schema["optional"]["原任务ID"] = RESTORE_FIELD
+        return schema
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, 操作=None, 分辨率=None):
+        if 操作 is not None and 操作 not in OPERATIONS:
+            return "请检查操作。"
+        if 操作 == "恢复原任务" or 分辨率 is None or 分辨率 in cls.RESOLUTIONS:
+            return True
+        return "480P 暂停新建，请手动选择 720P 或 1080P。已有任务请按原任务 ID 恢复。"
+
+    def _run(self, **kw):
+        key, task = _credentials_and_task(kw)
+        if task:
+            return self.finish(Wan30RelayClient(key, 180, 3600), key, {"id": task},
+                               {"模型": self.MODEL_ID, "操作": "恢复原任务"})
+        valid = self.VALIDATE_INPUTS(kw.get("操作"), kw.get("分辨率"))
+        if valid is not True:
+            raise ValueError(valid)
+        return super()._run(**kw)
 
 
 BENEFIT_NODES = {cls.__name__: cls for cls in (

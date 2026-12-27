@@ -129,7 +129,22 @@ console.log("Wan 3.0 UI checks passed.");
     await new Promise(resolve=>setImmediate(resolve));
     assert.match(clip.__wan30Price.name,/1080P.*有视频参考.*¥27 .*条/);
     assert.deepEqual(quotes.map(q=>q.video),[false,true]);
-    console.log("PASS benefit resolution and reference pricing");
+    class Wan4 {
+        onConfigure() { this.widgets[0].value = "720P"; }
+    }
+    await extension.beforeRegisterNodeDef(Wan4,{name:clip.comfyClass});
+    const legacy = Object.assign(new Wan4(), {comfyClass:clip.comfyClass,
+        addCustomWidget:node.addCustomWidget,setDirtyCanvas(){},inputs:[],
+        widgets:[{name:"分辨率",value:"720P"},{name:"操作",value:"生成"},{name:"原任务ID",value:""}]});
+    legacy.onConfigure({widgets_values:["","生成","boat","480P","16:9",5,17,"fixed"]});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(legacy.widgets[0].value,"480P");
+    assert.match(legacy.__wan30Price.name,/480P.*手动/);
+    legacy.widgets[1].value="恢复原任务";
+    legacy.widgets[1].callback();
+    assert.match(legacy.__wan30Price.name,/只查询原任务/);
+    assert.equal(quotes.length,2);
+    console.log("PASS benefit resolution, retained legacy selection and recovery");
 
     const direct = [];
     context.api.fetchApi = async (endpoint, request) => {

@@ -16,7 +16,9 @@ from urllib.parse import urlsplit
 import requests
 
 from . import dreambrush_runtime as runtime
-from .benefit_video_node import QuotedVideoNode, media_error, quote_media
+from .benefit_video_node import (
+    OPERATIONS, RESTORE_FIELD, QuotedVideoNode, _credentials_and_task, media_error, quote_media,
+)
 from .happywan_video_node import (
     API_BASE_URL, DapaoHappyWanMiaobiVideo, DapaoVideoAdapter, PromptServer, Wan30RelayClient,
     _task_id, _task_state, prepare_image_tensor,
@@ -25,8 +27,6 @@ from .image_input_utils import tensor_to_png_bytes
 from .media_preprocess_utils import _probe
 from .seedance20_allround_video_node import NODE_CATEGORY, _audio_to_wav_bytes, _video_to_bytes
 
-OPERATIONS = ["生成", "仅报价", "恢复原任务"]
-RESTORE_FIELD = ("STRING", {"default": "", "tooltip": "选择「恢复原任务」并填入妙笔任务 ID。只查询原单。"})
 LINK_FIELD = ("STRING", {"forceInput": True, "tooltip": "连接公网文件链接，每行一个。先用本地输入，再按行加入链接。"})
 
 
@@ -38,23 +38,6 @@ def _quote_only(report):
     except ImportError:
         empty = None
     return empty, "", json.dumps(report, ensure_ascii=False), ""
-
-
-def _credentials_and_task(inputs):
-    key = (inputs.get("🔑 API密钥") or os.getenv("DAPAO_API_KEY", "")).strip()
-    if not key:
-        raise ValueError("请填写妙笔 API 密钥。")
-    operation = inputs["操作"]
-    task = (inputs.get("原任务ID") or "").strip()
-    if operation not in OPERATIONS:
-        raise ValueError("请选择生成、仅报价或恢复原任务。")
-    if operation == "恢复原任务":
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", task):
-            raise ValueError("请填写原妙笔任务 ID。不能填入链接或其他凭证。")
-        return key, task
-    if task and operation == "生成":
-        raise ValueError("已有任务 ID，请先选择「恢复原任务」。如确需新生成，请清空原任务 ID。")
-    return key, ""
 
 
 def _public_link(value, *, secure=False):
